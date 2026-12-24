@@ -88,6 +88,13 @@
     }
     if (res === 'channels') return { configured: true, connected: true, settings: {}, last: s.last, error: '', waiting: 0, failed: 0, log: s.log || [], feed: new URL('feeds/products.csv', base).href };
     if (res === 'ebay' && id === 'sync') { s.last = { at: now(), added: 0, sold: 0, changed: 0 }; put(s); return { result: s.last }; }
+    if (res === 'ebay' && id === 'pretend-new') {
+      const add = (title, price_cents, categories, review) => { s.products.push({ id: uid(10), created_at: now(), updated_at: now(), title, description: 'Sample item for the preview.', price_cents, qty: 1, categories, condition: '', ship_class: categories.includes('singles') ? 'letter' : 'parcel', images: [], status: review ? 'hidden' : 'active', ebay_url: '', ebay_state: 'listed', fb_listed: 0, review }); note(s, (review ? 'New on eBay, waiting for your OK: ' : 'Added from eBay: ') + title); };
+      add('Sample card: Gengar ex 193/162 Temporal Forces', 6500, ['singles', 'pokemon'], 0); add('Sample non-card item: collector coin set', 4500, [], 1);
+      const p = s.products.find(x => x.ebay_state === 'listed' && x.qty > 0 && x.price_cents > 1000);
+      if (p) { p.price_cents -= 500; note(s, `Price changed on eBay, now $${(p.price_cents / 100).toFixed(2)}: ${p.title}`); }
+      s.last = { at: now(), added: 1, sold: 0, changed: 0, prices: p ? 1 : 0, held: 1 }; put(s); return { title: '1 card added, 1 item to check, 1 price change' };
+    }
     if (res === 'ebay' && id === 'pretend-sale') {
       const p = s.products.filter(x => x.ebay_state === 'listed' && x.qty > 0).sort((a, b) => a.price_cents - b.price_cents)[0];
       if (!p) throw fail(400, 'No cards are left on the pretend eBay store');
@@ -98,7 +105,8 @@
     if (res === 'ebay') throw fail(400, 'eBay settings can’t be changed in the preview');
     if (res === 'products' && sub) {
       const p = s.products.find(x => x.id === id); if (!p) throw fail(404, 'Card not found');
-      if (sub === 'facebook') p.fb_listed = data.listed ? 1 : 0;
+      if (sub === 'review') { p.review = 0; p.status = data.show ? 'active' : 'hidden'; }
+      else if (sub === 'facebook') p.fb_listed = data.listed ? 1 : 0;
       else { if (p.qty < 1) throw fail(400, 'This card is out of stock'); p.ebay_state = 'listed'; note(s, 'Listed on eBay (pretend): ' + p.title); }
       put(s); return { ok: true };
     }
@@ -115,7 +123,7 @@
         ship_class: data.ship_class === 'parcel' ? 'parcel' : 'letter', images: (data.images || []).slice(0, 8),
         status: data.status === 'hidden' ? 'hidden' : 'active', ebay_url: String(data.ebay_url || ''), updated_at: now()
       };
-      if (method === 'PUT') { const p = s.products.find(x => x.id === id); if (!p) throw fail(404, 'Card not found'); const was = p.qty; Object.assign(p, v); if (p.qty !== was) toEbay(s, p); put(s); return { product: p }; }
+      if (method === 'PUT') { const p = s.products.find(x => x.id === id); if (!p) throw fail(404, 'Card not found'); const was = p.qty; Object.assign(p, v); if (p.status === 'active') p.review = 0; if (p.qty !== was) toEbay(s, p); put(s); return { product: p }; }
       const p = { id: uid(10), created_at: now(), fb_listed: 0, ebay_state: '', ...v }; s.products.push(p); put(s); return { product: p };
     }
     if (res === 'orders') {
