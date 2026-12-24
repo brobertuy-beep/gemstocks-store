@@ -1,6 +1,7 @@
 // Builds the GitHub Pages preview into dist/: node scripts/build-preview.mjs
 // Preview pages are marked noindex so a store with simulated checkout never competes with the real one in search.
 import { readFileSync, writeFileSync, mkdirSync, rmSync, cpSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderHome, renderCard, llmsTxt, sitemap, feedCsv, cardPath } from '../src/render.js';
@@ -18,5 +19,8 @@ for (const p of products) out(cardPath(p) + 'index.html', renderCard(p, products
 out('llms.txt', llmsTxt(products, opts));
 out('sitemap.xml', sitemap(products, opts));
 out('feeds/products.csv', feedCsv(products, opts));
+// GitHub Pages lets browsers keep files for 10 minutes, so give each script a new address whenever it changes.
+for (const page of ['index.html', 'admin/index.html']) out(page, readFileSync(join(dist, page), 'utf8').replace(/<script src="([\w./-]+\.js)"/g, (_, src) =>
+  `<script src="${src}?v=${createHash('sha256').update(readFileSync(join(dist, dirname(page), src))).digest('hex').slice(0, 8)}"`));
 out('.nojekyll', '');
 console.log(`Built ${products.length} card pages into dist/`);
