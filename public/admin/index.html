@@ -95,6 +95,12 @@ dialog::backdrop{background:rgba(13,16,20,.55)}
 .ed-foot .btn{flex:1 1 140px}
 .lbl{font-weight:800;font-size:.86rem}
 .help{color:var(--muted);font-weight:600;font-size:.92rem}
+.colrow{display:grid;grid-template-columns:24px 1fr auto;gap:10px;align-items:start;padding:10px 0;border-top:1px solid var(--line);font-size:.9rem;font-weight:700}
+.colrow input[type=checkbox]{width:20px;height:20px;accent-color:var(--ink)}
+.colrow small{display:block;color:var(--muted);font-weight:600}
+.colrow select{margin-top:6px;max-width:100%}
+#colRows h3{margin:20px 0 6px;font-size:1rem}
+#pub{border:0;margin:auto;height:fit-content;min-height:0;border-radius:var(--r);padding:0;width:min(480px,calc(100% - 24px))}
 .help code{overflow-wrap:anywhere}
 .fbrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
 .fbrow span{flex:1 1 220px;font-weight:700;font-size:.9rem}
@@ -123,6 +129,7 @@ dialog::backdrop{background:rgba(13,16,20,.55)}
       <button role="tab" data-tab="cards" aria-selected="true">Cards</button>
       <button role="tab" data-tab="orders" aria-selected="false">Orders<i id="toPost" hidden></i></button>
       <button role="tab" data-tab="postage" aria-selected="false">Postage</button>
+      <button role="tab" data-tab="collectr" aria-selected="false">Collectr</button>
       <button role="tab" data-tab="channels" aria-selected="false">eBay &amp; Facebook<i id="fbCount" hidden></i></button>
     </div>
   </header>
@@ -135,6 +142,25 @@ dialog::backdrop{background:rgba(13,16,20,.55)}
     </section>
 
     <section id="tab-orders" hidden><div id="orderList"></div></section>
+
+    <section id="tab-collectr" hidden>
+      <article class="order">
+        <h2>Bring in cards from Collectr</h2>
+        <ol class="help"><li>In Collectr, open Portfolio, tap ⋮, then Export. Collectr emails you a CSV file. This needs Collectr PRO.</li><li>Choose that file below and tick the cards you want.</li><li>Add a photo to each new card and tap Publish everywhere.</li></ol>
+        <div class="acts"><label class="btn">Choose Collectr file<input id="colFile" type="file" accept=".csv,text/csv,text/plain" hidden></label><button class="btn line" id="colSample" type="button" hidden>Try a sample file</button></div>
+        <p class="err" id="colErr" role="alert"></p>
+        <div id="colPlan" hidden>
+          <div class="row">
+            <label class="f">Portfolio<select class="in" id="colPort"></select></label>
+            <label class="f">Price new cards at (% of the Collectr price)<input class="in" id="colPct" type="number" min="10" max="500" value="100" inputmode="numeric"></label>
+          </div>
+          <p class="help">Prices are read as Australian dollars, so set Collectr’s currency to AUD before you export. A Collectr price override is used when there is one.</p>
+          <div id="colRows"></div>
+          <button class="btn gem" id="colGo" type="button">Import</button>
+        </div>
+      </article>
+      <article class="order"><h2>Waiting to be published</h2><div id="drafts"></div></article>
+    </section>
 
     <section id="tab-channels" hidden>
       <article class="order" id="ebayBox"></article>
@@ -183,6 +209,7 @@ dialog::backdrop{background:rgba(13,16,20,.55)}
       <label class="f">eBay listing link <small>(optional, for your reference)</small><input class="in" name="ebay_url" type="url" placeholder="https://www.ebay.com.au/itm/…"></label>
       <label class="f">Visibility<select class="in" name="status"><option value="active">Showing in shop</option><option value="hidden">Hidden</option></select></label>
       <p class="err" id="edErr"></p>
+      <button class="btn gem" type="button" id="pubBtn" style="width:100%;margin-bottom:10px">Publish everywhere</button>
       <div class="ed-foot">
         <button class="btn line" type="button" id="copyBtn">Copy listing text</button>
         <button class="btn line" type="button" id="ebayBtn">List on eBay</button>
@@ -192,8 +219,10 @@ dialog::backdrop{background:rgba(13,16,20,.55)}
     </div>
   </form>
 </dialog>
+<dialog id="pub"><div class="ed-body"><h2 id="pubTitle">Published</h2><div id="pubRows"></div><p><button class="btn" id="pubDone" type="button">Done</button></p></div></dialog>
 <div class="toast" id="toast" role="status"></div>
 
+<script src="collectr.js"></script>
 <script src="../demo-store.js"></script>
 <script>
 /* On the GitHub Pages preview, demo-store.js stands in for the server and keeps data in this browser only. */
@@ -249,13 +278,13 @@ async function start(){
 document.querySelector('.tabs').onclick = e => {
   const b = e.target.closest('[data-tab]'); if (!b) return;
   document.querySelectorAll('.tabs button').forEach(x => x.setAttribute('aria-selected', x === b));
-  for (const t of ['cards','orders','postage','channels']) $('#tab-' + t).hidden = t !== b.dataset.tab;
+  for (const t of ['cards','orders','postage','collectr','channels']) $('#tab-' + t).hidden = t !== b.dataset.tab;
   if (b.dataset.tab === 'orders') loadOrders();
   if (b.dataset.tab === 'channels') { loadCards(); loadChannels(); }
 };
 
 /* ---------- cards ---------- */
-async function loadCards(){ products = (await api('products')).products; renderCards(); renderFacebook(); }
+async function loadCards(){ products = (await api('products')).products; renderCards(); renderFacebook(); renderDrafts(); }
 function renderCards(){
   const q = $('#find').value.trim().toLowerCase();
   const list = products.filter(p => !q || p.title.toLowerCase().includes(q));
@@ -339,6 +368,83 @@ async function copyListing(d) {
   const text = lines.join('\n');
   try { await navigator.clipboard.writeText(text); toast('Listing text copied. Paste it into Facebook or eBay.'); } catch (e) { toast('Could not copy on this device'); }
 }
+
+/* ---------- Collectr ---------- */
+let colRows = [], colPlan = [];
+const isDraft = p => p.collectr_key && p.status === 'hidden' && p.qty > 0;
+function renderDrafts(){
+  const d = products.filter(isDraft);
+  $('#drafts').innerHTML = d.length ? d.map(p => `<div class="fbrow"><span>${esc(p.title)}<br><small style="color:var(--muted)">${money(p.price_cents)} · ${p.images.length ? 'Ready to publish' : 'Needs a photo'}</small></span><button class="btn sm" data-draft="${p.id}">${p.images.length ? 'Check and publish' : 'Add photo'}</button></div>`).join('') : '<p class="help">Nothing waiting.</p>';
+}
+$('#drafts').onclick = e => { const b = e.target.closest('[data-draft]'); if (b) openEditor(products.find(p => p.id === b.dataset.draft)); };
+$('#colSample').hidden = !DEMO;
+$('#colSample').onclick = async () => openCollectr(await (await fetch('collectr-sample.csv')).text());
+$('#colFile').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) openCollectr(await f.text()); };
+async function openCollectr(text){
+  $('#colErr').textContent = ''; $('#colPlan').hidden = true;
+  try { colRows = Collectr.read(text); if (!colRows.length) throw new Error('That file has no cards in it.'); await loadCards(); }
+  catch (err) { $('#colErr').textContent = err.message; return; }
+  const names = [...new Set(colRows.map(r => r.portfolio))], sale = names.find(n => /sale|sell|shop|store|ebay/i.test(n));
+  $('#colPort').innerHTML = (names.length > 1 ? '<option value="">All portfolios</option>' : '') + names.map(n => `<option value="${esc(n)}"${n === sale || names.length === 1 ? ' selected' : ''}>${esc(n || 'Main')}</option>`).join('');
+  $('#colPlan').hidden = false; planCollectr(names.length === 1 || !!sale);
+}
+const colPrice = r => Math.max(50, Math.round(r.price * (Number($('#colPct').value) || 100)));
+function planCollectr(tick){
+  colPlan = Collectr.plan(colRows, $('#colPort').value, products);
+  const row = (r, i, on, sub, extra = '') => `<div class="colrow"><input type="checkbox" data-i="${i}"${on ? ' checked' : ''} aria-label="${esc(r.title)}"><div>${esc(r.title)}<small>${sub}</small>${extra}</div><span>${r.action === 'new' ? `<span data-price="${i}">${money(colPrice(r))}</span>` : ''}</span></div>`;
+  const part = (title, test, draw) => { const h = colPlan.map((r, i) => test(r) ? draw(r, i) : '').join(''); return h ? `<h3>${title}</h3>${h}` : ''; };
+  const same = colPlan.filter(r => r.action === 'stock' && !r.change && !r.behind).length;
+  $('#colRows').innerHTML =
+    part('New cards', r => r.action === 'new', (r, i) => row(r, i, tick, `${r.qty} in Collectr${r.condition ? ' · ' + esc(r.condition) : ''}${r.price ? '' : ' · no price in Collectr, set one later'}`))
+    + part('Looks like a card already in the shop', r => r.action === 'link', (r, i) => row(r, i, true, 'Shop card: ' + esc(r.product.title), `<select class="in" data-link="${i}"><option value="link">Same card, link them</option><option value="new">Different card, add as new</option></select>`))
+    + part('Stock changes', r => r.action === 'stock' && r.change, (r, i) => row(r, i, true, `Shop stock goes from ${r.product.qty} to ${r.to}`))
+    + part('No longer in Collectr', r => r.action === 'gone', (r, i) => row(r, i, false, 'Tick to mark it sold in the shop and on eBay'))
+    + (colPlan.some(r => r.behind) ? '<h3>Sold here: lower these in Collectr</h3>' + colPlan.filter(r => r.behind).map(r => `<div class="colrow"><span></span><div>${esc(r.title)}<small>Collectr says ${r.qty}, the shop has ${r.to}</small></div></div>`).join('') : '')
+    + (same ? `<p class="help">${same} already up to date.</p>` : '') || '<p class="help">Nothing to import from this portfolio.</p>';
+}
+$('#colPort').onchange = () => planCollectr(!!$('#colPort').value);
+$('#colPct').oninput = () => document.querySelectorAll('[data-price]').forEach(x => x.textContent = money(colPrice(colPlan[x.dataset.price])));
+$('#colGo').onclick = async () => {
+  const b = $('#colGo'), send = []; b.disabled = true;
+  colPlan.forEach((r, i) => {
+    const box = document.querySelector(`[data-i="${i}"]`);
+    if (r.action === 'stock') { if (r.change ? box.checked : r.qty !== r.product.collectr_qty) send.push({action: 'stock', key: r.key, qty: r.qty}); return; }
+    if (!box.checked) return;
+    if (r.action === 'gone') send.push({action: 'gone', key: r.key, id: r.product.id});
+    else if (r.action === 'link' && document.querySelector(`[data-link="${i}"]`).value === 'link') send.push({action: 'link', key: r.key, id: r.product.id, qty: r.qty});
+    else send.push({action: 'new', key: r.key, qty: r.qty, title: r.title, price_cents: colPrice(r), categories: r.categories, condition: r.condition, ship_class: r.ship_class});
+  });
+  const sum = {added: 0, linked: 0, updated: 0};
+  try {
+    for (let i = 0; i < send.length; i += 10) { const r = await api('collectr', 'POST', {rows: send.slice(i, i + 10)}); for (const k in sum) sum[k] += r[k]; }
+    $('#colPlan').hidden = true; toast(send.length ? `${sum.added} added, ${sum.linked} linked, ${sum.updated} stock changes` : 'Nothing was ticked');
+  } catch (err) { $('#colErr').textContent = err.message + ' You can safely choose the file again to finish.'; }
+  b.disabled = false; await Promise.all([loadCards(), loadChannels()]);
+};
+
+/* ---------- publish everywhere ---------- */
+$('#pubBtn').onclick = async () => {
+  if (!F.reportValidity()) return;
+  if (!photos.length) { $('#edErr').textContent = 'Add a photo first. Buyers are told the photo is the exact card they get.'; return; }
+  $('#pubBtn').disabled = true;
+  let p, ebayNote;
+  try { p = (await api(editing ? 'products/' + editing.id : 'products', editing ? 'PUT' : 'POST', {...formData(), status: 'active'})).product; }
+  catch (err) { $('#edErr').textContent = err.message; $('#pubBtn').disabled = false; return; }
+  if (p.ebay_state === 'listed') ebayNote = 'Already listed';
+  else try { await api(`products/${p.id}/ebay`, 'POST', {}); ebayNote = DEMO ? 'Listed (pretend)' : 'Listed'; } catch (err) { ebayNote = 'Not listed: ' + err.message; }
+  $('#pubBtn').disabled = false; $('#ed').close();
+  await Promise.all([loadCards(), loadChannels()]);
+  $('#pubTitle').textContent = p.title;
+  $('#pubRows').innerHTML = `<div class="fbrow"><span>Website<br><small>Showing in the shop</small></span></div><div class="fbrow"><span>eBay<br><small>${esc(ebayNote)}</small></span></div>
+    <div class="fbrow"><span>Facebook<br><small>${p.fb_listed ? 'Already posted' : 'Copy the text, post it with your photo, then tick it off'}</small></span>${p.fb_listed ? '' : `<button class="btn line sm" data-fbcopy="${p.id}">Copy text</button><a class="btn line sm" href="https://www.facebook.com/marketplace/create/item" target="_blank" rel="noopener">Open Facebook</a><button class="btn sm" data-fb="${p.id}">It’s posted</button>`}</div>`;
+  $('#pub').showModal();
+};
+$('#pubDone').onclick = () => $('#pub').close();
+$('#pubRows').onclick = async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.fbcopy) return copyListing(products.find(p => p.id === b.dataset.fbcopy));
+  try { await api(`products/${b.dataset.fb}/facebook`, 'PUT', {listed: true}); b.textContent = '✓ Posted'; b.disabled = true; await loadCards(); } catch (err) { b.textContent = 'Try again'; }
+};
 
 /* ---------- eBay and Facebook ---------- */
 async function loadChannels(){

@@ -76,6 +76,16 @@
     if (res === 'me') return { ok: true, payments: PAYMENTS, fakePay: true, demo: true };
     if (res === 'reset') { localStorage.removeItem(KEY); await seed(); return { ok: true }; }
     if (res === 'upload') return { url: await toDataUrl(data) };
+    if (res === 'collectr') {
+      const out = { added: 0, linked: 0, updated: 0 };
+      for (const r of data.rows) {
+        const p = r.id ? s.products.find(x => x.id === r.id) : s.products.find(x => x.collectr_key === r.key);
+        if (r.action === 'link' && p) { p.collectr_key = r.key; p.collectr_qty = r.qty; out.linked++; }
+        else if (r.action === 'new' && !p) { s.products.push({ id: uid(10), created_at: now(), updated_at: now(), title: r.title, description: '', price_cents: Math.max(50, r.price_cents), qty: r.qty, categories: r.categories, condition: r.condition, ship_class: r.ship_class, images: [], status: 'hidden', ebay_url: '', ebay_state: '', fb_listed: 0, collectr_key: r.key, collectr_qty: r.qty }); out.added++; }
+        else if (p) { const was = p.qty; p.qty = r.action === 'gone' ? 0 : window.Collectr.target(p.qty, p.collectr_qty, r.qty); p.collectr_qty = r.action === 'gone' ? 0 : r.qty; if (p.qty !== was) { out.updated++; toEbay(s, p); } }
+      }
+      put(s); return out;
+    }
     if (res === 'channels') return { configured: true, connected: true, settings: {}, last: s.last, error: '', waiting: 0, failed: 0, log: s.log || [], feed: new URL('feeds/products.csv', base).href };
     if (res === 'ebay' && id === 'sync') { s.last = { at: now(), added: 0, sold: 0, changed: 0 }; put(s); return { result: s.last }; }
     if (res === 'ebay' && id === 'pretend-sale') {

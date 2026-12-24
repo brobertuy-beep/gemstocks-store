@@ -74,6 +74,19 @@ Every 10 minutes: new fixed-price eBay listings are added to the shop, cards sol
 lower or end the eBay listing. eBay is also checked just before each checkout. Auctions are skipped. Prices and titles are not synced
 after the first import. To list cards on eBay from the admin, fill in the business policy numbers on the same page.
 
+## Collectr
+
+Collectr has no public way for a shop to connect to it, so cards come across as a file. It needs Collectr PRO.
+
+1. Keep cards for sale in their own Collectr portfolio, for example "For sale", with the currency set to AUD.
+2. In Collectr: Portfolio > menu > Export. Collectr emails a CSV.
+3. In the admin, open Collectr and choose the file. New cards arrive hidden, because the file has no photos.
+4. Add a photo and tap Publish everywhere: it goes in the shop and on eBay, and the Facebook text is ready to paste.
+
+Import again whenever stock changes; cards are matched, not duplicated. Stock added in Collectr is added here, and otherwise the
+lower number wins, so an old export cannot bring back a sold card. The shop cannot write to Collectr, so the import lists what to
+lower there. List each card on eBay from one place only, or it could be listed twice.
+
 ## Facebook Marketplace
 
 Facebook has no public way for a website to manage a personal Marketplace profile. The admin has a checklist of what to post and what to

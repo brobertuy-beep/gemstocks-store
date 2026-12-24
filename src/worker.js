@@ -93,6 +93,7 @@ async function route(req, env, url) {
       }
       if (m === 'PUT' && id) return updateOrder(env, id, await body(req));
     }
+    if (res === 'collectr' && m === 'POST') return importCollectr(env, await body(req));
     if (res === 'channels' && m === 'GET') return channels(env, url);
     if (res === 'ebay' && m !== 'GET') {
       if (id === 'connect') {
@@ -447,6 +448,41 @@ async function requireAdmin(req, env) {
   const m = /(?:^|;\s*)gs_admin=(\d+)\.([0-9a-f]{64})/.exec(req.headers.get('cookie') || '');
   const secret = sessionSecret(env);
   if (!m || !secret || Number(m[1]) < now() || !safeEq(await hmac(secret, 'admin.' + m[1]), m[2])) throw new HttpError(401, 'Please log in');
+}
+
+// Applies rows the seller ticked in the Collectr import (public/admin/collectr.js reads the file). New cards start hidden.
+async function importCollectr(env, b) {
+  const rows = Array.isArray(b.rows) ? b.rows : [], res = { added: 0, linked: 0, updated: 0 };
+  if (rows.length > 10) throw new HttpError(400, 'Too many rows at once');
+  const move = async (p, qty, seen) => {
+    const r = await env.DB.prepare('UPDATE products SET qty=MAX(0,qty+?2),collectr_qty=?3,updated_at=?4 WHERE id=?1 AND collectr_qty=?5 AND qty=?6').bind(p.id, qty - p.qty, seen, now(), p.collectr_qty, p.qty).run();
+    if (r.meta.changes && qty !== p.qty) { res.updated++; await ebay.queueDelta(env, p.id, qty - p.qty); }
+  };
+  for (const r of rows) {
+    const key = String(r.key || '').slice(0, 300), qty = Math.floor(Number(r.qty));
+    if (r.action === 'gone') {
+      const p = await env.DB.prepare("SELECT id,qty,collectr_qty FROM products WHERE id=?1 AND collectr_key!=''").bind(String(r.id)).first();
+      if (p) await move(p, 0, 0);
+      continue;
+    }
+    if (!key || !(qty >= 0 && qty <= 999)) throw new HttpError(400, 'One of the rows could not be read');
+    if (r.action === 'link') {
+      const x = await env.DB.prepare("UPDATE products SET collectr_key=?2,collectr_qty=?3 WHERE id=?1 AND collectr_key='' AND NOT EXISTS (SELECT 1 FROM products WHERE collectr_key=?2)").bind(String(r.id), key, qty).run();
+      res.linked += x.meta.changes ? 1 : 0;
+    } else if (r.action === 'stock') {
+      const p = await env.DB.prepare('SELECT id,qty,collectr_qty FROM products WHERE collectr_key=?1').bind(key).first();
+      if (p) await move(p, qty > p.collectr_qty ? p.qty + qty - p.collectr_qty : Math.min(p.qty, qty), qty);
+    } else if (r.action === 'new') {
+      const title = String(r.title || '').trim().slice(0, 200), price = Math.round(Number(r.price_cents)), t = now();
+      if (!title || qty < 1) throw new HttpError(400, 'One of the rows could not be read');
+      const cats = (Array.isArray(r.categories) ? r.categories : []).filter(c => CATEGORIES.includes(c));
+      const x = await env.DB.prepare("INSERT INTO products (id,title,price_cents,qty,categories,condition,ship_class,status,collectr_key,collectr_qty,created_at,updated_at) SELECT ?1,?2,?3,?4,?5,?6,?7,'hidden',?8,?4,?9,?9 WHERE NOT EXISTS (SELECT 1 FROM products WHERE collectr_key=?8)")
+        .bind(uid(10), title, Math.min(100000000, Math.max(50, price || 50)), qty, JSON.stringify(cats), String(r.condition || '').slice(0, 60), r.ship_class === 'parcel' ? 'parcel' : 'letter', key, t).run();
+      res.added += x.meta.changes ? 1 : 0;
+    } else throw new HttpError(400, 'One of the rows could not be read');
+  }
+  if (res.updated) env.later(ebay.runJobs(env));
+  return json(res);
 }
 
 async function channels(env, url) {
