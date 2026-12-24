@@ -5,6 +5,10 @@ compatibility_date = "2025-01-01"
 [assets]
 directory = "./public"
 binding = "ASSETS"
+run_worker_first = ["/"] # the home page is filled in by the Worker so search engines and AI assistants see the cards
+
+[triggers]
+crons = ["*/10 * * * *"] # eBay sync, every 10 minutes
 
 [[d1_databases]]
 binding = "DB"
@@ -14,3 +18,9 @@ database_id = "00000000-0000-0000-0000-000000000000" # replace with the id from:
 [[r2_buckets]]
 binding = "IMAGES"
 bucket_name = "gemstocks-images"
+
+# Optional settings (secrets go in "wrangler secret put", not here)
+# [vars]
+# SITE_URL = "https://www.example.com.au"   # his own domain, once he has one
+# STRIPE_METHODS = "card,afterpay,zip"      # remove any he has not switched on in Stripe
+# PAYPAL_ENV = "live"                       # leave out while testing

@@ -21,3 +21,5 @@ INSERT OR IGNORE INTO products (id,title,price_cents,qty,categories,ship_class,i
 ('127840101577','Mega Evolution Ascended Heroes Booster Bundle',31000,1,'["sealed","pokemon"]','parcel','["https://i.ebayimg.com/images/g/G5QAAeSwHPhp9LF0/s-l500.webp"]','active','https://www.ebay.com.au/itm/127840101577',1794799982,1794799982),
 ('128027163745','Disney Lorcana D23 Collection Box, 6 Promo Cards (English, 2026)',28900,1,'["sealed","lorcana"]','parcel','["https://i.ebayimg.com/images/g/1IkAAeSwhKZqf62e/s-l500.webp"]','active','https://www.ebay.com.au/itm/128027163745',1794799981,1794799981),
 ('128167807634','ETB Acrylic Case, Clear Magnetic with UV Protection',2999,4,'["accessories"]','parcel','["https://i.ebayimg.com/images/g/fKsAAeSwXWVq5wcY/s-l500.webp"]','active','https://www.ebay.com.au/itm/128167807634',1794799980,1794799980);
+-- These cards are already live on eBay, so link them for the sync.
+UPDATE products SET ebay_item_id=id, ebay_qty=qty, ebay_state='listed' WHERE ebay_item_id='' AND ebay_url='https://www.ebay.com.au/itm/'||id;

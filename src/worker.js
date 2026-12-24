@@ -1,5 +1,8 @@
 // GemStocks TCG shop API: products, cart quotes, Stripe checkout, orders and the admin panel backend.
-// Runs on Cloudflare Workers with D1 (database) and R2 (card photos).
+// Runs on Cloudflare Workers with D1 (database) and R2 (card photos). A timer (see wrangler.toml) runs the eBay sync.
+import * as ebay from './ebay.js';
+import { methods, publicMethods, methodNames, fakePay, paypalCreate, paypalGet, paypalCapture, paypalState, paypalBuyer } from './payments.js';
+import { renderHome, renderCard, llmsTxt, sitemap, robots, feedCsv, cardPath } from './render.js';
 
 const enc = new TextEncoder();
 const CATEGORIES = ['pokemon', 'onepiece', 'lorcana', 'graded', 'singles', 'sealed', 'accessories'];
@@ -15,7 +18,8 @@ const ALPHA = 'abcdefghjkmnpqrstuvwxyz23456789';
 const uid = (n = 12) => [...crypto.getRandomValues(new Uint8Array(n))].map(b => ALPHA[b % ALPHA.length]).join('');
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, bindings, ctx) {
+    const env = { ...bindings, later: p => ctx.waitUntil(p.catch(e => console.error(e))) };
     const url = new URL(req.url);
     try {
       return (await route(req, env, url)) ?? env.ASSETS.fetch(req);
@@ -24,18 +28,31 @@ export default {
       console.error(e);
       return json({ error: 'Something went wrong. Please try again.' }, 500);
     }
+  },
+  async scheduled(event, bindings, ctx) {
+    const env = { ...bindings, later: p => ctx.waitUntil(p) };
+    await reconcileStale(env);
+    await env.DB.prepare("UPDATE products SET ebay_state='' WHERE ebay_state='creating' AND updated_at<?1").bind(now() - 600).run();
+    if (await ebay.connected(env)) await syncEbay(env).catch(() => {});
   }
 };
+
+// Send our changes first, then read eBay's.
+async function syncEbay(env) {
+  try { await ebay.runJobs(env); const r = await ebay.pull(env); await ebay.putSetting(env, 'ebay_error', ''); return r; }
+  catch (e) { await ebay.putSetting(env, 'ebay_error', e.message); throw new HttpError(502, e.message); }
+}
 
 async function route(req, env, url) {
   const p = url.pathname, m = req.method;
   if (m === 'GET' && p.startsWith('/img/')) return image(env, p.slice(5));
+  if (m === 'GET' || m === 'HEAD') { const page = await publicPage(req, env, url); if (page) return page; }
   if (!p.startsWith('/api/')) return null;
 
   // ---- public ----
   if (m === 'GET' && p === '/api/products') {
     const { results } = await env.DB.prepare("SELECT * FROM products WHERE status='active' AND qty>0 ORDER BY created_at DESC").all();
-    return json({ products: results.map(publicProduct) });
+    return json({ products: results.map(publicProduct), payments: publicMethods(env) });
   }
   if (m === 'POST' && p === '/api/quote') return json(await quote(env, cleanItems(await body(req))));
   if (m === 'POST' && p === '/api/checkout') return checkout(req, env, url);
@@ -43,6 +60,7 @@ async function route(req, env, url) {
   if (m === 'GET' && p === '/api/order') return orderStatus(env, url);
   if (m === 'POST' && p === '/api/stripe/webhook') return webhook(req, env);
   if (m === 'GET' && p === '/api/dev/pay') return devPay(env, url);
+  if (m === 'GET' && p === '/api/ebay/callback') return ebayCallback(env, url);
 
   // ---- admin ----
   if (p === '/api/admin/login' && m === 'POST') return login(req, env, url);
@@ -50,14 +68,19 @@ async function route(req, env, url) {
   if (p.startsWith('/api/admin/')) {
     await requireAdmin(req, env);
     if (m !== 'GET' && req.headers.get('x-gs') !== '1') throw new HttpError(403, 'Bad request');
-    const [, , , res, id] = p.split('/');
-    if (res === 'me') return json({ ok: true, stripe: !!env.STRIPE_SECRET_KEY, fakePay: fakePay(env) });
+    const [, , , res, id, sub] = p.split('/');
+    if (res === 'me') return json({ ok: true, payments: publicMethods(env), fakePay: fakePay(env) });
     if (res === 'products') {
       if (m === 'GET') {
         const { results } = await env.DB.prepare('SELECT * FROM products ORDER BY created_at DESC').all();
         return json({ products: results.map(parseProduct) });
       }
       if (m === 'POST' && !id) return saveProduct(env, null, await body(req));
+      if (m === 'POST' && id && sub === 'ebay') return listOnEbay(env, url, id);
+      if (m === 'PUT' && id && sub === 'facebook') {
+        await env.DB.prepare('UPDATE products SET fb_listed=?2 WHERE id=?1').bind(id, (await body(req)).listed ? 1 : 0).run();
+        return json({ ok: true });
+      }
       if (m === 'PUT' && id) return saveProduct(env, id, await body(req));
       if (m === 'DELETE' && id) return deleteProduct(env, id);
     }
@@ -69,6 +92,19 @@ async function route(req, env, url) {
         return json({ orders: results.map(o => ({ ...o, cancel_token: undefined, items: JSON.parse(o.items), address: o.address ? JSON.parse(o.address) : null })) });
       }
       if (m === 'PUT' && id) return updateOrder(env, id, await body(req));
+    }
+    if (res === 'channels' && m === 'GET') return channels(env, url);
+    if (res === 'ebay' && m !== 'GET') {
+      if (id === 'connect') {
+        if (!ebay.configured(env)) throw new HttpError(400, 'Add the eBay developer keys first (see the README)');
+        const exp = now() + 900;
+        return json({ url: ebay.connectUrl(env, `${exp}.${await hmac(sessionSecret(env), 'ebay.' + exp)}`) });
+      }
+      if (id === 'disconnect') { await env.DB.prepare("DELETE FROM settings WHERE key='ebay_token'").run(); return json({ ok: true }); }
+      if (id === 'settings') return saveEbaySettings(env, await body(req));
+      if (!(await ebay.connected(env))) throw new HttpError(400, 'Connect eBay first');
+      if (id === 'sync') return json({ result: await syncEbay(env) });
+      if (id === 'retry') { await env.DB.prepare("UPDATE jobs SET status='queued',attempts=0 WHERE status='failed'").run(); await ebay.runJobs(env); return json({ ok: true }); }
     }
     if (res === 'postage') {
       if (m === 'GET') return json({ postage: await getPostage(env) });
@@ -86,7 +122,7 @@ async function body(req) {
   try { return JSON.parse(text || '{}'); } catch { throw new HttpError(400, 'Invalid request'); }
 }
 const parseProduct = r => ({ ...r, categories: safeArr(r.categories), images: safeArr(r.images) });
-const publicProduct = r => { const p = parseProduct(r); return { id: p.id, title: p.title, description: p.description, price_cents: p.price_cents, qty: p.qty, categories: p.categories, condition: p.condition, images: p.images }; };
+const publicProduct = r => { const p = parseProduct(r); return { id: p.id, title: p.title, description: p.description, price_cents: p.price_cents, qty: p.qty, categories: p.categories, condition: p.condition, ship_class: p.ship_class, images: p.images, url: cardPath(p) }; };
 function safeArr(s) { try { const a = JSON.parse(s); return Array.isArray(a) ? a : []; } catch { return []; } }
 
 async function hmac(secret, msg) {
@@ -98,7 +134,7 @@ function safeEq(a, b) {
   let r = 0; for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return r === 0;
 }
-const fakePay = env => env.DEV_FAKE_PAY === '1' && !env.STRIPE_SECRET_KEY;
+const sessionSecret = env => env.SESSION_SECRET || env.ADMIN_PASSWORD;
 
 function flat(o, pre, out = []) {
   for (const [k, v] of Object.entries(o)) {
@@ -109,7 +145,7 @@ function flat(o, pre, out = []) {
   return out;
 }
 async function stripe(env, method, path, params) {
-  const r = await fetch('https://api.stripe.com/v1' + path, {
+  const r = await fetch((env.STRIPE_API_BASE || 'https://api.stripe.com') + '/v1' + path, {
     method,
     headers: { authorization: 'Bearer ' + env.STRIPE_SECRET_KEY, ...(params ? { 'content-type': 'application/x-www-form-urlencoded' } : {}) },
     body: params ? new URLSearchParams(flat(params)).toString() : undefined
@@ -117,6 +153,26 @@ async function stripe(env, method, path, params) {
   const d = await r.json();
   if (!r.ok) throw new Error('Stripe: ' + (d.error?.message || r.status));
   return d;
+}
+
+/* ------------------------------ public pages ------------------------------ */
+
+async function publicPage(req, env, url) {
+  const p = url.pathname, card = /^\/card\/([a-z0-9-]{1,40})(?:\/[^/]*)?\/?$/i.exec(p);
+  if (!card && !['/', '/robots.txt', '/sitemap.xml', '/llms.txt', '/feeds/products.csv'].includes(p)) return null;
+  const base = (env.SITE_URL || url.origin).replace(/\/$/, '') + '/';
+  const send = (text, type, status = 200) => new Response(req.method === 'HEAD' ? null : text, { status, headers: { 'content-type': type + '; charset=utf-8', 'cache-control': 'public, max-age=60' } });
+  if (p === '/robots.txt') return send(robots({ base }), 'text/plain');
+  const [{ results }, postage] = await Promise.all([env.DB.prepare('SELECT * FROM products ORDER BY created_at DESC').all(), getPostage(env)]);
+  const products = results.map(parseProduct), opts = { base, postage, payments: methodNames(env) };
+  if (p === '/sitemap.xml') return send(sitemap(products, opts), 'application/xml');
+  if (p === '/llms.txt') return send(llmsTxt(products, opts), 'text/plain');
+  if (p === '/feeds/products.csv') return send(feedCsv(products, opts), 'text/csv');
+  if (p === '/') return send(renderHome(await (await env.ASSETS.fetch(new Request(url.origin + '/'))).text(), products, opts), 'text/html');
+  const item = products.find(x => x.id === card[1] && x.status !== 'hidden');
+  if (!item) return send('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Card not found | GemStocks TCG</title><p style="font:18px system-ui;padding:40px">That card is no longer listed. <a href="/#shop">See what is in stock</a>.</p>', 'text/html', 404);
+  if (p !== '/' + cardPath(item)) return Response.redirect(base + cardPath(item), 301);
+  return send(renderCard(item, products, opts), 'text/html');
 }
 
 /* ------------------------------ images ------------------------------ */
@@ -198,18 +254,27 @@ async function cancelOrder(env, order) {
   const r = await env.DB.prepare("UPDATE orders SET status='cancelled' WHERE id=?1 AND status='pending'").bind(order.id).run();
   if (r.meta.changes) await restoreStock(env, JSON.parse(order.items));
 }
+// Marks an order paid, then lowers the matching eBay listings. Safe to call more than once.
 async function finalizePaid(env, orderId, s) {
   const ship = s.collected_information?.shipping_details || s.shipping_details || null;
   const cd = s.customer_details || {};
-  await env.DB.prepare("UPDATE orders SET status='paid', email=?2, name=?3, phone=?4, address=?5, paid_at=?6 WHERE id=?1 AND status='pending'")
+  const r = await env.DB.prepare("UPDATE orders SET status='paid', email=?2, name=?3, phone=?4, address=?5, paid_at=?6 WHERE id=?1 AND status='pending'")
     .bind(orderId, cd.email || null, ship?.name || cd.name || null, cd.phone || null, JSON.stringify(ship?.address || cd.address || null), now()).run();
+  if (!r.meta.changes) return;
+  const o = await env.DB.prepare('SELECT items FROM orders WHERE id=?1').bind(orderId).first();
+  for (const i of JSON.parse(o.items)) await ebay.queueDelta(env, i.id, -i.qty);
+  env.later(ebay.runJobs(env));
 }
 // Looks at old unpaid orders: confirms with Stripe whether they were paid, otherwise puts the cards back on sale.
 async function reconcileStale(env) {
   const { results } = await env.DB.prepare("SELECT * FROM orders WHERE status='pending' AND created_at<?1 LIMIT 5").bind(now() - STALE_SECONDS).all();
   for (const o of results) {
     try {
-      if (env.STRIPE_SECRET_KEY && o.stripe_session && o.stripe_session !== 'dev') {
+      if (o.pay_method === 'paypal' && o.stripe_session && o.stripe_session !== 'dev') {
+        const s = await paypalGet(env, o.stripe_session), st = paypalState(s);
+        if (st === 'COMPLETED') { await finalizePaid(env, o.id, paypalBuyer(s)); continue; }
+        if (st === 'PENDING') continue;
+      } else if (env.STRIPE_SECRET_KEY && o.stripe_session && o.stripe_session !== 'dev') {
         const s = await stripe(env, 'GET', '/checkout/sessions/' + o.stripe_session);
         if (s.payment_status === 'paid') { await finalizePaid(env, o.id, s); continue; }
         if (s.status === 'open') continue;
@@ -222,10 +287,16 @@ async function reconcileStale(env) {
 async function checkout(req, env, url) {
   const b = await body(req);
   const items = cleanItems(b);
+  const on = methods(env);
+  if (!on.length) throw new HttpError(503, 'Online payments are not switched on yet. Please message us to order.');
+  const pay = b.method ? on.find(x => x.id === b.method) : on[0];
+  if (!pay) throw new HttpError(400, 'That payment option is not available');
   await reconcileStale(env);
+  await ebay.refreshBeforeCheckout(env, items.map(i => i.id));
   const q = await quote(env, items);
   const opt = q.options.find(o => o.id === b.shipping) || q.options[0];
-  if (!env.STRIPE_SECRET_KEY && !fakePay(env)) throw new HttpError(503, 'Online payments are not switched on yet. Please message us to order.');
+  const total = q.subtotal + opt.cents;
+  if (pay.max && total > pay.max) throw new HttpError(400, `${pay.label} can be used for orders up to $${pay.max / 100}`);
 
   // Hold the stock so two buyers can't pay for the same card.
   const held = [];
@@ -236,17 +307,23 @@ async function checkout(req, env, url) {
   }
   const id = 'GS-' + uid(8).toUpperCase(), token = uid(24);
   const lines = q.lines.map(l => ({ id: l.id, title: l.title, qty: l.qty, price_cents: l.price_cents, image: l.image }));
-  await env.DB.prepare('INSERT INTO orders (id,status,items,subtotal_cents,shipping_cents,shipping_label,total_cents,cancel_token,created_at) VALUES (?1,\'pending\',?2,?3,?4,?5,?6,?7,?8)')
-    .bind(id, JSON.stringify(lines), q.subtotal, opt.cents, opt.label, q.subtotal + opt.cents, token, now()).run();
+  await env.DB.prepare('INSERT INTO orders (id,status,items,subtotal_cents,shipping_cents,shipping_label,total_cents,cancel_token,created_at,pay_method) VALUES (?1,\'pending\',?2,?3,?4,?5,?6,?7,?8,?9)')
+    .bind(id, JSON.stringify(lines), q.subtotal, opt.cents, opt.label, total, token, now(), pay.id).run();
 
   if (fakePay(env)) {
     await env.DB.prepare("UPDATE orders SET stripe_session='dev' WHERE id=?1").bind(id).run();
     return json({ url: `/api/dev/pay?order=${id}` });
   }
   try {
+    if (pay.id === 'paypal') {
+      const o = await paypalCreate(env, { id, lines, subtotal: q.subtotal, shipping: opt.cents, returnUrl: `${url.origin}/?paid=${id}`, cancelUrl: `${url.origin}/?cancelled=${token}` });
+      await env.DB.prepare('UPDATE orders SET stripe_session=?2 WHERE id=?1').bind(id, o.ref).run();
+      return json({ url: o.url });
+    }
     const abs = u => u.startsWith('https://') ? u : (u.startsWith('/img/') && url.protocol === 'https:' ? url.origin + u : null);
     const s = await stripe(env, 'POST', '/checkout/sessions', {
       mode: 'payment',
+      payment_method_types: [pay.stripe],
       success_url: `${url.origin}/?paid=${id}&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${url.origin}/?cancelled=${token}`,
       client_reference_id: id,
@@ -275,7 +352,7 @@ async function cancelByToken(req, env) {
   if (typeof token !== 'string' || token.length !== 24) throw new HttpError(400, 'Invalid request');
   const o = await env.DB.prepare("SELECT * FROM orders WHERE cancel_token=?1 AND status='pending'").bind(token).first();
   if (!o) return json({ ok: true });
-  if (env.STRIPE_SECRET_KEY && o.stripe_session && o.stripe_session !== 'dev') {
+  if (o.pay_method !== 'paypal' && env.STRIPE_SECRET_KEY && o.stripe_session && o.stripe_session !== 'dev') {
     const s = await stripe(env, 'GET', '/checkout/sessions/' + o.stripe_session);
     if (s.payment_status === 'paid') { await finalizePaid(env, o.id, s); return json({ ok: true }); }
     if (s.status === 'open') await stripe(env, 'POST', `/checkout/sessions/${o.stripe_session}/expire`, {}).catch(() => {});
@@ -289,11 +366,34 @@ async function orderStatus(env, url) {
   const id = url.searchParams.get('id') || '', sid = url.searchParams.get('session_id') || '';
   let o = await env.DB.prepare('SELECT * FROM orders WHERE id=?1').bind(id).first();
   if (!o || !sid || o.stripe_session !== sid) throw new HttpError(404, 'Order not found');
-  if (o.status === 'pending' && env.STRIPE_SECRET_KEY && sid !== 'dev') {
+  if (o.status === 'pending' && o.pay_method === 'paypal' && sid !== 'dev') {
+    const problem = await capturePaypal(env, o);
+    if (problem) return json({ id: o.id, status: 'cancelled', message: problem });
+    o = await env.DB.prepare('SELECT * FROM orders WHERE id=?1').bind(id).first();
+  } else if (o.status === 'pending' && env.STRIPE_SECRET_KEY && sid !== 'dev') {
     const s = await stripe(env, 'GET', '/checkout/sessions/' + sid);
     if (s.payment_status === 'paid') { await finalizePaid(env, o.id, s); o = await env.DB.prepare('SELECT * FROM orders WHERE id=?1').bind(id).first(); }
   }
   return json({ id: o.id, status: o.status, first_name: (o.name || '').split(' ')[0], total_cents: o.total_cents });
+}
+
+// PayPal only takes the money when we ask for it, after the buyer returns. Returns a message if it can't go ahead.
+async function capturePaypal(env, o) {
+  let s = await paypalGet(env, o.stripe_session);
+  if (paypalState(s) === 'APPROVED') {
+    const country = paypalBuyer(s).shipping_details?.address.country;
+    const stop = o.created_at < now() - RESERVE_SECONDS ? 'That checkout timed out, so no payment was taken. Please try again.'
+      : country && country !== 'AU' ? 'Sorry, we only post within Australia. No payment was taken.' : '';
+    if (stop) { await cancelOrder(env, o); return stop; }
+    try { await paypalCapture(env, o.stripe_session); }
+    catch (e) {
+      if (e.issue === 'INSTRUMENT_DECLINED') { await cancelOrder(env, o); return 'PayPal declined the payment. Nothing was charged. Please try another option.'; }
+      if (e.issue !== 'ORDER_ALREADY_CAPTURED') throw e;
+    }
+    s = await paypalGet(env, o.stripe_session);
+  }
+  if (paypalState(s) === 'COMPLETED') await finalizePaid(env, o.id, paypalBuyer(s));
+  return '';
 }
 
 async function webhook(req, env) {
@@ -334,7 +434,7 @@ async function login(req, env, url) {
   const tries = await env.DB.prepare('SELECT COUNT(*) AS n FROM login_attempts WHERE ip=?1 AND at>?2').bind(ip, since).first();
   if (tries.n >= 8) throw new HttpError(429, 'Too many attempts. Try again in 15 minutes.');
   const { password } = await body(req);
-  const secret = env.SESSION_SECRET || env.ADMIN_PASSWORD;
+  const secret = sessionSecret(env);
   if (typeof password !== 'string' || !safeEq(await hmac(secret, password), await hmac(secret, env.ADMIN_PASSWORD))) {
     await env.DB.batch([env.DB.prepare('INSERT INTO login_attempts (ip,at) VALUES (?1,?2)').bind(ip, now()), env.DB.prepare('DELETE FROM login_attempts WHERE at<?1').bind(since)]);
     throw new HttpError(401, 'Wrong password');
@@ -345,8 +445,37 @@ async function login(req, env, url) {
 }
 async function requireAdmin(req, env) {
   const m = /(?:^|;\s*)gs_admin=(\d+)\.([0-9a-f]{64})/.exec(req.headers.get('cookie') || '');
-  const secret = env.SESSION_SECRET || env.ADMIN_PASSWORD;
+  const secret = sessionSecret(env);
   if (!m || !secret || Number(m[1]) < now() || !safeEq(await hmac(secret, 'admin.' + m[1]), m[2])) throw new HttpError(401, 'Please log in');
+}
+
+async function channels(env, url) {
+  const [jobs, logs, settings, last, error] = await Promise.all([
+    env.DB.prepare("SELECT status,COUNT(*) AS n FROM jobs WHERE status!='done' GROUP BY status").all(),
+    env.DB.prepare('SELECT at,message FROM sync_log ORDER BY id DESC LIMIT 15').all(),
+    ebay.getSetting(env, 'ebay_settings', {}), ebay.getSetting(env, 'ebay_last', null), ebay.getSetting(env, 'ebay_error', '')
+  ]);
+  const count = s => jobs.results.find(j => j.status === s)?.n || 0;
+  return json({ configured: ebay.configured(env), connected: await ebay.connected(env), settings, last, error, waiting: count('queued') + count('running'), failed: count('failed'), log: logs.results, feed: (env.SITE_URL || url.origin).replace(/\/$/, '') + '/feeds/products.csv' });
+}
+async function saveEbaySettings(env, b) {
+  const num = (k, label) => { const v = String(b[k] || '').trim(); if (v && !/^\d{1,20}$/.test(v)) throw new HttpError(400, `${label} should be numbers only`); return v; };
+  await ebay.putSetting(env, 'ebay_settings', { import_hidden: !!b.import_hidden, payment_policy: num('payment_policy', 'Payment policy'), return_policy: num('return_policy', 'Return policy'), shipping_policy: num('shipping_policy', 'Postage policy'), postcode: num('postcode', 'Postcode') });
+  return json({ ok: true });
+}
+async function ebayCallback(env, url) {
+  const [exp, sig] = (url.searchParams.get('state') || '').split('.'), code = url.searchParams.get('code');
+  if (!code || !sig || Number(exp) < now() || !safeEq(await hmac(sessionSecret(env), 'ebay.' + exp), sig)) throw new HttpError(400, 'That eBay sign-in link has expired. Go back to the admin and tap Connect eBay again.');
+  await ebay.connect(env, code);
+  await ebay.log(env, 'eBay connected');
+  return Response.redirect(url.origin + '/admin/#channels', 302);
+}
+async function listOnEbay(env, url, id) {
+  if (!(await ebay.connected(env))) throw new HttpError(400, 'Connect eBay first, in the Channels tab');
+  const row = await env.DB.prepare('SELECT * FROM products WHERE id=?1').bind(id).first();
+  if (!row) throw new HttpError(404, 'Card not found');
+  try { return json({ item_id: await ebay.createListing(env, parseProduct(row), env.SITE_URL || url.origin) }); }
+  catch (e) { if (e.user) throw new HttpError(400, e.message); throw e; }
 }
 
 async function saveProduct(env, id, b) {
@@ -357,13 +486,19 @@ async function saveProduct(env, id, b) {
   if (!(qty >= 0 && qty <= 999)) throw new HttpError(400, 'Quantity must be between 0 and 999');
   const categories = (Array.isArray(b.categories) ? b.categories : []).filter(c => CATEGORIES.includes(c));
   const images = (Array.isArray(b.images) ? b.images : []).filter(u => typeof u === 'string' && u.length < 500 && (/^\/img\/[a-z0-9]{20}\.(jpg|png|webp)$/.test(u) || u.startsWith('https://'))).slice(0, 8);
-  const ebay = String(b.ebay_url || '').trim();
-  if (ebay && !ebay.startsWith('https://')) throw new HttpError(400, 'eBay link must start with https://');
+  const ebayUrl = String(b.ebay_url || '').trim();
+  if (ebayUrl && !ebayUrl.startsWith('https://')) throw new HttpError(400, 'eBay link must start with https://');
   const v = [title, String(b.description || '').slice(0, 4000), price, qty, JSON.stringify(categories), String(b.condition || '').slice(0, 60),
-    b.ship_class === 'parcel' ? 'parcel' : 'letter', JSON.stringify(images), b.status === 'hidden' ? 'hidden' : 'active', ebay.slice(0, 500), now()];
+    b.ship_class === 'parcel' ? 'parcel' : 'letter', JSON.stringify(images), b.status === 'hidden' ? 'hidden' : 'active', ebayUrl.slice(0, 500), now()];
   if (id) {
-    const r = await env.DB.prepare('UPDATE products SET title=?1,description=?2,price_cents=?3,qty=?4,categories=?5,condition=?6,ship_class=?7,images=?8,status=?9,ebay_url=?10,updated_at=?11 WHERE id=?12').bind(...v, id).run();
+    // Apply the change he made, not the number on screen, in case a card sold while the form was open.
+    const cur = await env.DB.prepare('SELECT qty FROM products WHERE id=?1').bind(id).first();
+    if (!cur) throw new HttpError(404, 'Card not found');
+    const was = Number.isInteger(b.qty_was) ? b.qty_was : cur.qty;
+    v[3] = Math.max(-cur.qty, qty - was);
+    const r = await env.DB.prepare('UPDATE products SET title=?1,description=?2,price_cents=?3,qty=MAX(0,qty+?4),categories=?5,condition=?6,ship_class=?7,images=?8,status=?9,ebay_url=?10,updated_at=?11 WHERE id=?12').bind(...v, id).run();
     if (!r.meta.changes) throw new HttpError(404, 'Card not found');
+    if (v[3]) { await ebay.queueDelta(env, id, v[3]); env.later(ebay.runJobs(env)); }
   } else {
     id = uid(10);
     await env.DB.prepare('INSERT INTO products (title,description,price_cents,qty,categories,condition,ship_class,images,status,ebay_url,updated_at,id,created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?11)').bind(...v, id).run();
@@ -371,8 +506,9 @@ async function saveProduct(env, id, b) {
   return json({ product: parseProduct(await env.DB.prepare('SELECT * FROM products WHERE id=?1').bind(id).first()) });
 }
 async function deleteProduct(env, id) {
-  const row = await env.DB.prepare('SELECT images FROM products WHERE id=?1').bind(id).first();
+  const row = await env.DB.prepare('SELECT images,ebay_state FROM products WHERE id=?1').bind(id).first();
   if (!row) throw new HttpError(404, 'Card not found');
+  if (row.ebay_state === 'listed') throw new HttpError(400, 'This card is still live on eBay. Mark it sold first, which ends the eBay listing.');
   await env.DB.prepare('DELETE FROM products WHERE id=?1').bind(id).run();
   for (const u of safeArr(row.images)) if (u.startsWith('/img/')) await env.IMAGES.delete(u.slice(5)).catch(() => {});
   return json({ ok: true });

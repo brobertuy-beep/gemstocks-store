@@ -5,9 +5,11 @@
     "dev": "wrangler dev --port 8787",
     "db:local": "wrangler d1 execute gemstocks --local --file=schema.sql && wrangler d1 execute gemstocks --local --file=seed.sql",
     "db:remote": "wrangler d1 execute gemstocks --remote --file=schema.sql && wrangler d1 execute gemstocks --remote --file=seed.sql",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "build:preview": "node scripts/build-preview.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.163.0"
-  }
+  },
+  "type": "module"
 }
