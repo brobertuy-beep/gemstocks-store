@@ -6,12 +6,9 @@
 <meta name="robots" content="noindex">
 <title>GemStocks Admin</title>
 <meta name="theme-color" content="#0d1014">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
 <style>
 :root{--ink:#0d1014;--ink-3:#2a313b;--paper:#f6f4ef;--card:#fff;--line:#e4e0d6;--text:#14181d;--muted:#5d6570;--gem:#45e0b8;--gem-deep:#0a8a6d;--red:#c8372d;--amber:#9a6a00;
-  --disp:"Bricolage Grotesque",system-ui,sans-serif;--body:"Manrope",system-ui,-apple-system,"Segoe UI",sans-serif;--r:16px}
+  --disp:system-ui,-apple-system,"Segoe UI Variable Display","Segoe UI",sans-serif;--body:system-ui,-apple-system,"Segoe UI Variable Display","Segoe UI",sans-serif;--r:16px}
 *{box-sizing:border-box}
 body{margin:0;font-family:var(--body);color:var(--text);background:var(--paper);line-height:1.5;-webkit-font-smoothing:antialiased}
 h1,h2{font-family:var(--disp);letter-spacing:-.02em;margin:0;line-height:1.1}
@@ -97,6 +94,12 @@ dialog::backdrop{background:rgba(13,16,20,.55)}
 .ed-foot{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .ed-foot .btn{flex:1 1 140px}
 .lbl{font-weight:800;font-size:.86rem}
+.help{color:var(--muted);font-weight:600;font-size:.92rem}
+.help code{overflow-wrap:anywhere}
+.fbrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.fbrow span{flex:1 1 220px;font-weight:700;font-size:.9rem}
+#ebayLog{padding-left:18px;font-size:.88rem}
+.tabs{overflow-x:auto}.tabs button{white-space:nowrap}
 .toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,160%);background:var(--ink);color:#fff;padding:12px 20px;border-radius:999px;font-weight:700;font-size:.9rem;transition:transform .25s;z-index:99;max-width:calc(100% - 24px)}
 .toast.show{transform:translate(-50%,0)}
 </style>
@@ -120,6 +123,7 @@ dialog::backdrop{background:rgba(13,16,20,.55)}
       <button role="tab" data-tab="cards" aria-selected="true">Cards</button>
       <button role="tab" data-tab="orders" aria-selected="false">Orders<i id="toPost" hidden></i></button>
       <button role="tab" data-tab="postage" aria-selected="false">Postage</button>
+      <button role="tab" data-tab="channels" aria-selected="false">eBay &amp; Facebook<i id="fbCount" hidden></i></button>
     </div>
   </header>
   <main class="wrap">
@@ -131,6 +135,16 @@ dialog::backdrop{background:rgba(13,16,20,.55)}
     </section>
 
     <section id="tab-orders" hidden><div id="orderList"></div></section>
+
+    <section id="tab-channels" hidden>
+      <article class="order" id="ebayBox"></article>
+      <article class="order">
+        <h2>Facebook Marketplace</h2>
+        <p class="help">Facebook does not let websites post to a personal Marketplace profile, so this is a checklist. Copy the text, post or remove the listing on Facebook, then tick it off.</p>
+        <div id="fbList"></div>
+        <p class="help">If you set up a Facebook business page with a shop, give Commerce Manager this product feed and it stays up to date by itself: <code id="feed"></code></p>
+      </article>
+    </section>
 
     <section id="tab-postage" hidden>
       <form id="postForm" style="max-width:460px">
@@ -171,6 +185,7 @@ dialog::backdrop{background:rgba(13,16,20,.55)}
       <p class="err" id="edErr"></p>
       <div class="ed-foot">
         <button class="btn line" type="button" id="copyBtn">Copy listing text</button>
+        <button class="btn line" type="button" id="ebayBtn">List on eBay</button>
         <button class="btn line" type="button" id="soldBtn">Mark sold</button>
         <button class="btn danger" type="button" id="delBtn">Delete</button>
       </div>
@@ -220,32 +235,34 @@ async function start(){
   let me; try { me = await api('me'); } catch (e) { return; }
   $('#login').hidden = true; $('#app').hidden = false;
   const n = $('#payNote');
-  n.hidden = me.stripe;
+  n.hidden = me.payments.length > 0 && !me.fakePay;
   if (me.demo) {
     n.innerHTML = 'Preview admin: everything you change is saved in this browser only, so try anything. Orders from the preview shop appear under Orders. <button class="btn line sm" id="resetBtn" style="margin-top:8px">Reset preview data</button>';
     $('#resetBtn').onclick = async () => { if (!confirm('Put the preview back to its starting cards and clear its orders?')) return; await api('reset', 'POST', {}); toast('Preview reset'); await Promise.all([loadCards(), loadOrders(), loadPostage()]); };
   } else
-  n.textContent = me.fakePay ? 'Test mode: Stripe is not connected, so checkout pretends the buyer paid. No real money moves.' : 'Stripe is not connected yet, so buyers cannot check out.';
-  await Promise.all([loadCards(), loadOrders(), loadPostage()]);
+  n.textContent = me.fakePay ? 'Test mode: Stripe and PayPal are not connected, so checkout pretends the buyer paid. No real money moves.' : 'Neither Stripe nor PayPal is connected yet, so buyers cannot check out.';
+  await Promise.all([loadCards(), loadOrders(), loadPostage(), loadChannels()]);
+  if (location.hash === '#channels') document.querySelector('[data-tab=channels]').click();
 }
 
 /* ---------- tabs ---------- */
 document.querySelector('.tabs').onclick = e => {
   const b = e.target.closest('[data-tab]'); if (!b) return;
   document.querySelectorAll('.tabs button').forEach(x => x.setAttribute('aria-selected', x === b));
-  for (const t of ['cards','orders','postage']) $('#tab-' + t).hidden = t !== b.dataset.tab;
+  for (const t of ['cards','orders','postage','channels']) $('#tab-' + t).hidden = t !== b.dataset.tab;
   if (b.dataset.tab === 'orders') loadOrders();
+  if (b.dataset.tab === 'channels') { loadCards(); loadChannels(); }
 };
 
 /* ---------- cards ---------- */
-async function loadCards(){ products = (await api('products')).products; renderCards(); }
+async function loadCards(){ products = (await api('products')).products; renderCards(); renderFacebook(); }
 function renderCards(){
   const q = $('#find').value.trim().toLowerCase();
   const list = products.filter(p => !q || p.title.toLowerCase().includes(q));
   $('#cardList').innerHTML = list.length ? list.map(p => {
     const b = p.status === 'hidden' ? '<span class="badge off">Hidden</span>' : p.qty < 1 ? '<span class="badge sold">Sold</span>' : '<span class="badge">Live</span>';
     return `<button class="item" data-id="${p.id}"><img src="${esc(p.images[0] || BLANK)}" alt="" loading="lazy" onerror="this.onerror=null;this.src=BLANK">
-      <span><span class="t">${esc(p.title)}</span><span class="m">${b} · ${p.qty} in stock</span></span><span class="p">${money(p.price_cents)}</span></button>`;
+      <span><span class="t">${esc(p.title)}</span><span class="m">${b} · ${p.qty} in stock${p.ebay_state === 'listed' ? ' · eBay' : ''}${p.fb_listed ? ' · Facebook' : ''}</span></span><span class="p">${money(p.price_cents)}</span></button>`;
   }).join('') : `<p class="empty">${products.length ? 'No cards match that search.' : 'No cards yet. Tap “Add card” to list your first one.'}</p>`;
 }
 $('#find').oninput = renderCards;
@@ -263,6 +280,7 @@ function openEditor(p){
   F.ebay_url.value = p?.ebay_url || ''; F.status.value = p?.status === 'hidden' ? 'hidden' : 'active';
   F.querySelectorAll('[name=cat]').forEach(c => c.checked = !!p && p.categories.includes(c.value));
   $('#delBtn').hidden = $('#soldBtn').hidden = !p;
+  $('#ebayBtn').hidden = !p || p.ebay_state === 'listed';
   renderPhotos(); $('#ed').showModal();
 }
 function renderPhotos(){
@@ -290,7 +308,7 @@ $('#edClose').onclick = () => $('#ed').close();
 const formData = () => ({
   title: F.title.value, price_cents: Math.round(parseFloat(F.price.value) * 100), qty: parseInt(F.qty.value, 10),
   categories: [...F.querySelectorAll('[name=cat]:checked')].map(c => c.value), condition: F.condition.value, ship_class: F.ship_class.value,
-  description: F.description.value, ebay_url: F.ebay_url.value, status: F.status.value, images: photos
+  description: F.description.value, ebay_url: F.ebay_url.value, status: F.status.value, images: photos, ...(editing ? {qty_was: editing.qty} : {})
 });
 async function saveCard(data, msg){
   $('#edSave').disabled = true;
@@ -300,12 +318,19 @@ async function saveCard(data, msg){
 }
 F.onsubmit = e => { e.preventDefault(); saveCard(formData(), editing ? 'Card updated' : 'Card added to the shop'); };
 $('#soldBtn').onclick = () => saveCard({...formData(), qty: 0}, 'Marked as sold');
+$('#ebayBtn').onclick = async () => {
+  const p = editing;
+  if (!confirm(`Put this card on eBay now for ${money(p.price_cents)}? It uses the saved details, so tap Save first if you changed anything.`)) return;
+  $('#ebayBtn').disabled = true;
+  try { await api(`products/${p.id}/ebay`, 'POST', {}); $('#ed').close(); toast('Listed on eBay'); await loadCards(); } catch (err) { $('#edErr').textContent = err.message; }
+  $('#ebayBtn').disabled = false;
+};
 $('#delBtn').onclick = async () => {
   if (!confirm('Delete this card for good? To keep it for your records, use "Mark sold" or hide it instead.')) return;
   try { await api('products/' + editing.id, 'DELETE'); $('#ed').close(); toast('Card deleted'); await loadCards(); } catch (err) { $('#edErr').textContent = err.message; }
 };
-$('#copyBtn').onclick = async () => {
-  const d = formData();
+$('#copyBtn').onclick = () => copyListing(formData());
+async function copyListing(d) {
   const lines = [d.title];
   if (!isNaN(d.price_cents)) lines.push(money(d.price_cents) + ' AUD');
   if (d.condition) lines.push('Condition: ' + d.condition);
@@ -313,6 +338,58 @@ $('#copyBtn').onclick = async () => {
   lines.push('', 'Tracked postage available Australia-wide.');
   const text = lines.join('\n');
   try { await navigator.clipboard.writeText(text); toast('Listing text copied. Paste it into Facebook or eBay.'); } catch (e) { toast('Could not copy on this device'); }
+}
+
+/* ---------- eBay and Facebook ---------- */
+async function loadChannels(){
+  let c; try { c = await api('channels'); } catch (e) { return; }
+  $('#feed').textContent = c.feed;
+  const s = c.settings, box = $('#ebayBox');
+  const field = (k, label) => `<label class="f">${label}<input class="in" name="${k}" inputmode="numeric" value="${esc(s[k] || '')}"></label>`;
+  box.innerHTML = `<h2>eBay ${c.connected ? '<span class="badge">Connected</span>' : '<span class="badge off">Not connected</span>'}</h2>` + (!c.connected
+    ? `<p class="help">${c.configured ? 'Sign in to eBay once to link the store.' : 'The eBay developer keys have not been added yet. The README explains how.'}</p>${c.configured ? '<button class="btn" data-e="connect">Connect eBay</button>' : ''}`
+    : `<p class="help">New eBay listings are added to the shop, and cards sold on either side come off the other. ${DEMO ? 'In this preview eBay is pretend.' : 'This runs every 10 minutes.'}</p>
+      <p class="help">${c.last ? `Last checked ${when(c.last.at)}: ${c.last.added} added, ${c.last.sold} sold or ended.` : 'Not checked yet.'}${c.waiting ? ` ${c.waiting} update${c.waiting > 1 ? 's' : ''} waiting to go to eBay.` : ''}</p>
+      ${c.error ? `<p class="err">${esc(c.error)}</p>` : ''}${c.failed ? `<p class="err">${c.failed} eBay update${c.failed > 1 ? 's' : ''} did not go through.</p>` : ''}
+      <div class="acts"><button class="btn sm" data-e="sync">Sync now</button>${c.failed ? '<button class="btn line sm" data-e="retry">Try failed updates again</button>' : ''}${DEMO ? '<button class="btn line sm" data-e="pretend-sale">Pretend a card sold on eBay</button>' : '<button class="btn line sm" data-e="disconnect">Disconnect</button>'}</div>
+      ${c.log.length ? `<ul id="ebayLog">${c.log.map(l => `<li>${esc(l.message)} <span style="color:var(--muted)">${when(l.at)}</span></li>`).join('')}</ul>` : ''}
+      ${DEMO ? '' : `<details><summary><b>Settings for listing cards on eBay from here</b></summary><form id="ebayForm">
+        <p class="help">These are the numbers of the business policies in your eBay account.</p>
+        ${field('payment_policy', 'Payment policy number')}${field('return_policy', 'Return policy number')}${field('shipping_policy', 'Postage policy number')}${field('postcode', 'Postcode you post from')}
+        <label><input type="checkbox" name="import_hidden"${s.import_hidden ? ' checked' : ''}> Keep new cards from eBay hidden until I check them</label>
+        <p><button class="btn sm">Save</button></p></form></details>`}`);
+}
+$('#ebayBox').onclick = async e => {
+  const b = e.target.closest('[data-e]'); if (!b) return;
+  const act = b.dataset.e;
+  if (act === 'disconnect' && !confirm('Disconnect eBay? Cards will stop syncing until you connect again.')) return;
+  b.disabled = true;
+  try {
+    const r = await api('ebay/' + act, 'POST', {});
+    if (act === 'connect') { location.href = r.url; return; }
+    toast(act === 'sync' ? `Synced: ${r.result.added} added, ${r.result.sold} sold` : act === 'pretend-sale' ? 'Sold on eBay: ' + r.title : 'Done');
+  } catch (err) { toast(err.message); }
+  await Promise.all([loadCards(), loadChannels()]);
+};
+$('#ebayBox').addEventListener('submit', async e => {
+  e.preventDefault(); const f = e.target, d = {import_hidden: f.import_hidden.checked};
+  for (const k of ['payment_policy', 'return_policy', 'shipping_policy', 'postcode']) d[k] = f[k].value;
+  try { await api('ebay/settings', 'PUT', d); toast('eBay settings saved'); } catch (err) { toast(err.message); }
+});
+function renderFacebook(){
+  const live = p => p.status !== 'hidden' && p.qty > 0;
+  const down = products.filter(p => p.fb_listed && !live(p)), up = products.filter(p => !p.fb_listed && live(p));
+  $('#fbCount').hidden = !down.length; $('#fbCount').textContent = down.length;
+  const row = (p, acts) => `<div class="fbrow"><span>${esc(p.title)}</span>${acts}</div>`;
+  $('#fbList').innerHTML = (down.length ? '<h3>Sold: take down from Facebook</h3>' + down.map(p => row(p, `<a class="btn line sm" href="https://www.facebook.com/marketplace/you/selling" target="_blank" rel="noopener">Open Facebook</a><button class="btn sm" data-fb="${p.id}" data-on="0">Removed</button>`)).join('') : '')
+    + (up.length ? `<details><summary><b>${up.length} card${up.length > 1 ? 's' : ''} not ticked as on Facebook</b></summary>` + up.map(p => row(p, `<button class="btn line sm" data-fbcopy="${p.id}">Copy text</button><a class="btn line sm" href="https://www.facebook.com/marketplace/create/item" target="_blank" rel="noopener">Open Facebook</a><button class="btn sm" data-fb="${p.id}" data-on="1">It’s posted</button>`)).join('') + '</details>' : '')
+    || '<p class="help">All caught up.</p>';
+}
+$('#fbList').onclick = async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.fbcopy) return copyListing(products.find(p => p.id === b.dataset.fbcopy));
+  const open = !!$('#fbList details')?.open;
+  try { await api(`products/${b.dataset.fb}/facebook`, 'PUT', {listed: b.dataset.on === '1'}); await loadCards(); if (open && $('#fbList details')) $('#fbList details').open = true; } catch (err) { toast(err.message); }
 };
 
 /* ---------- orders ---------- */
@@ -327,7 +404,7 @@ function renderOrders(){
       <div class="when">${when(o.paid_at || o.created_at)}${o.email ? ' · ' + esc(o.email) : ''}${o.phone ? ' · ' + esc(o.phone) : ''}</div>
       <ul>${o.items.map(i => `<li>${i.qty} × ${esc(i.title)}</li>`).join('')}</ul>
       ${o.address ? `<address>${esc(addr(o))}</address>` : ''}
-      <p class="tot">${money(o.total_cents)} <span style="color:var(--muted);font-weight:600">incl. ${money(o.shipping_cents)} ${esc(o.shipping_label)}</span></p>
+      <p class="tot">${money(o.total_cents)} <span style="color:var(--muted);font-weight:600">incl. ${money(o.shipping_cents)} ${esc(o.shipping_label)}${o.pay_method ? ' · ' + ({card: 'Card', afterpay: 'Afterpay', zip: 'Zip', paypal: 'PayPal'}[o.pay_method] || '') : ''}</span></p>
       ${o.status === 'pending' ? '<p style="color:var(--muted);font-weight:600;margin:0">Buyer is on the payment page. The cards are held for them for about 30 minutes.</p>' : `<div class="acts">
         <input class="in" placeholder="Tracking number" value="${esc(o.tracking)}" data-track="${o.id}">
         ${o.address ? `<button class="btn line sm" data-copy="${o.id}">Copy address</button>` : ''}
