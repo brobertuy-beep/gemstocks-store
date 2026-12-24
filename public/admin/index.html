@@ -163,6 +163,7 @@ dialog::backdrop{background:rgba(13,16,20,.55)}
     </section>
 
     <section id="tab-channels" hidden>
+      <article class="order" id="reviewBox" hidden><h2>New from eBay: show in the shop?</h2><p class="help">eBay does not list these under trading cards, or you asked to check new ones first.</p><div id="reviewList"></div></article>
       <article class="order" id="ebayBox"></article>
       <article class="order">
         <h2>Facebook Marketplace</h2>
@@ -284,7 +285,7 @@ document.querySelector('.tabs').onclick = e => {
 };
 
 /* ---------- cards ---------- */
-async function loadCards(){ products = (await api('products')).products; renderCards(); renderFacebook(); renderDrafts(); }
+async function loadCards(){ products = (await api('products')).products; renderCards(); renderFacebook(); renderDrafts(); renderReview(); }
 function renderCards(){
   const q = $('#find').value.trim().toLowerCase();
   const list = products.filter(p => !q || p.title.toLowerCase().includes(q));
@@ -454,10 +455,10 @@ async function loadChannels(){
   const field = (k, label) => `<label class="f">${label}<input class="in" name="${k}" inputmode="numeric" value="${esc(s[k] || '')}"></label>`;
   box.innerHTML = `<h2>eBay ${c.connected ? '<span class="badge">Connected</span>' : '<span class="badge off">Not connected</span>'}</h2>` + (!c.connected
     ? `<p class="help">${c.configured ? 'Sign in to eBay once to link the store.' : 'The eBay developer keys have not been added yet. The README explains how.'}</p>${c.configured ? '<button class="btn" data-e="connect">Connect eBay</button>' : ''}`
-    : `<p class="help">New eBay listings are added to the shop, and cards sold on either side come off the other. ${DEMO ? 'In this preview eBay is pretend.' : 'This runs every 10 minutes.'}</p>
-      <p class="help">${c.last ? `Last checked ${when(c.last.at)}: ${c.last.added} added, ${c.last.sold} sold or ended.` : 'Not checked yet.'}${c.waiting ? ` ${c.waiting} update${c.waiting > 1 ? 's' : ''} waiting to go to eBay.` : ''}</p>
+    : `<p class="help">New eBay listings are added to the shop with their photos, price changes are copied, and cards sold on either side come off the other. ${DEMO ? 'In this preview eBay is pretend.' : 'This runs every 10 minutes.'}</p>
+      <p class="help">${c.last ? `Last checked ${when(c.last.at)}: ${c.last.added} added, ${c.last.sold} sold or ended, ${c.last.prices || 0} price changes.${c.last.later ? ` ${c.last.later} more to bring in on the next check.` : ''}` : 'Not checked yet.'}${c.waiting ? ` ${c.waiting} update${c.waiting > 1 ? 's' : ''} waiting to go to eBay.` : ''}</p>
       ${c.error ? `<p class="err">${esc(c.error)}</p>` : ''}${c.failed ? `<p class="err">${c.failed} eBay update${c.failed > 1 ? 's' : ''} did not go through.</p>` : ''}
-      <div class="acts"><button class="btn sm" data-e="sync">Sync now</button>${c.failed ? '<button class="btn line sm" data-e="retry">Try failed updates again</button>' : ''}${DEMO ? '<button class="btn line sm" data-e="pretend-sale">Pretend a card sold on eBay</button>' : '<button class="btn line sm" data-e="disconnect">Disconnect</button>'}</div>
+      <div class="acts"><button class="btn sm" data-e="sync">Sync now</button>${c.failed ? '<button class="btn line sm" data-e="retry">Try failed updates again</button>' : ''}${DEMO ? '<button class="btn line sm" data-e="pretend-sale">Pretend a card sold on eBay</button><button class="btn line sm" data-e="pretend-new">Pretend new eBay listings</button>' : '<button class="btn line sm" data-e="disconnect">Disconnect</button>'}</div>
       ${c.log.length ? `<ul id="ebayLog">${c.log.map(l => `<li>${esc(l.message)} <span style="color:var(--muted)">${when(l.at)}</span></li>`).join('')}</ul>` : ''}
       ${DEMO ? '' : `<details><summary><b>Settings for listing cards on eBay from here</b></summary><form id="ebayForm">
         <p class="help">These are the numbers of the business policies in your eBay account.</p>
@@ -473,7 +474,7 @@ $('#ebayBox').onclick = async e => {
   try {
     const r = await api('ebay/' + act, 'POST', {});
     if (act === 'connect') { location.href = r.url; return; }
-    toast(act === 'sync' ? `Synced: ${r.result.added} added, ${r.result.sold} sold` : act === 'pretend-sale' ? 'Sold on eBay: ' + r.title : 'Done');
+    toast(act === 'sync' ? `Synced: ${r.result.added} added, ${r.result.sold} sold, ${r.result.prices || 0} price changes` : act === 'pretend-sale' ? 'Sold on eBay: ' + r.title : act === 'pretend-new' ? r.title : 'Done');
   } catch (err) { toast(err.message); }
   await Promise.all([loadCards(), loadChannels()]);
 };
@@ -482,10 +483,20 @@ $('#ebayBox').addEventListener('submit', async e => {
   for (const k of ['payment_policy', 'return_policy', 'shipping_policy', 'postcode']) d[k] = f[k].value;
   try { await api('ebay/settings', 'PUT', d); toast('eBay settings saved'); } catch (err) { toast(err.message); }
 });
+const toReview = () => products.filter(p => p.review && p.status === 'hidden' && p.qty > 0);
+function renderReview(){
+  const r = toReview();
+  $('#reviewBox').hidden = !r.length;
+  $('#reviewList').innerHTML = r.map(p => `<div class="fbrow"><span>${esc(p.title)}<br><small style="color:var(--muted)">${money(p.price_cents)}</small></span><button class="btn sm" data-show="1" data-rev="${p.id}">Show in shop</button><button class="btn line sm" data-rev="${p.id}">Keep hidden</button></div>`).join('');
+}
+$('#reviewList').onclick = async e => {
+  const b = e.target.closest('[data-rev]'); if (!b) return; b.disabled = true;
+  try { await api(`products/${b.dataset.rev}/review`, 'PUT', {show: !!b.dataset.show}); toast(b.dataset.show ? 'Showing in the shop' : 'Kept hidden'); await loadCards(); } catch (err) { b.disabled = false; toast(err.message); }
+};
 function renderFacebook(){
   const live = p => p.status !== 'hidden' && p.qty > 0;
   const down = products.filter(p => p.fb_listed && !live(p)), up = products.filter(p => !p.fb_listed && live(p));
-  $('#fbCount').hidden = !down.length; $('#fbCount').textContent = down.length;
+  const todo = down.length + toReview().length; $('#fbCount').hidden = !todo; $('#fbCount').textContent = todo;
   const row = (p, acts) => `<div class="fbrow"><span>${esc(p.title)}</span>${acts}</div>`;
   $('#fbList').innerHTML = (down.length ? '<h3>Sold: take down from Facebook</h3>' + down.map(p => row(p, `<a class="btn line sm" href="https://www.facebook.com/marketplace/you/selling" target="_blank" rel="noopener">Open Facebook</a><button class="btn sm" data-fb="${p.id}" data-on="0">Removed</button>`)).join('') : '')
     + (up.length ? `<details><summary><b>${up.length} card${up.length > 1 ? 's' : ''} not ticked as on Facebook</b></summary>` + up.map(p => row(p, `<button class="btn line sm" data-fbcopy="${p.id}">Copy text</button><a class="btn line sm" href="https://www.facebook.com/marketplace/create/item" target="_blank" rel="noopener">Open Facebook</a><button class="btn sm" data-fb="${p.id}" data-on="1">It’s posted</button>`)).join('') + '</details>' : '')

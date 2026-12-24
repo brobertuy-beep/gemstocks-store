@@ -70,9 +70,11 @@ https://developer.paypal.com/dashboard/ with a PayPal business account, then set
 3. Set `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET` and `EBAY_RUNAME` with `npx wrangler secret put`.
 4. In the admin, open eBay & Facebook and tap Connect eBay.
 
-Every 10 minutes: new fixed-price eBay listings are added to the shop, cards sold or ended on eBay come off the shop, and shop sales
-lower or end the eBay listing. eBay is also checked just before each checkout. Auctions are skipped. Prices and titles are not synced
-after the first import. To list cards on eBay from the admin, fill in the business policy numbers on the same page.
+Every 10 minutes: new fixed-price eBay listings are added to the shop with all their photos and the description, price changes are
+copied, cards sold or ended on eBay come off the shop, and shop sales
+lower or end the eBay listing. eBay is also checked just before each checkout. Auctions are skipped. Titles are not synced
+after the first import. If a card is given its own price in the shop, eBay price changes leave it alone. Listings that eBay does not file
+under trading cards wait in the admin for approval. Up to 8 new listings come in per check, so a big store fills up over a few checks. To list cards on eBay from the admin, fill in the business policy numbers on the same page.
 
 ## Collectr
 

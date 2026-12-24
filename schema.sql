@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS products (
   status TEXT NOT NULL DEFAULT 'active', ebay_url TEXT NOT NULL DEFAULT '',
   ebay_item_id TEXT NOT NULL DEFAULT '', ebay_qty INTEGER NOT NULL DEFAULT 0,
   ebay_state TEXT NOT NULL DEFAULT '', ebay_pushed_at INTEGER NOT NULL DEFAULT 0, fb_listed INTEGER NOT NULL DEFAULT 0,
+  ebay_price_cents INTEGER NOT NULL DEFAULT 0, ebay_details INTEGER NOT NULL DEFAULT 0, review INTEGER NOT NULL DEFAULT 0,
   collectr_key TEXT NOT NULL DEFAULT '', collectr_qty INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
 );

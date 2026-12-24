@@ -1,5 +1,6 @@
 // Two-way eBay sync, using eBay's Trading API because it also handles listings made by hand on the eBay site.
-//   Pull: new eBay listings are added to the shop; cards sold or ended on eBay come off the shop.
+//   Pull: new eBay listings are added to the shop with all their photos; price changes are copied; cards sold or
+//   ended on eBay come off the shop. Anything eBay does not file under trading cards waits for approval.
 //   Push: a sale or stock change in the shop is queued as a job that lowers or ends the eBay listing.
 // Quantities are applied as changes (deltas), so a sale on each side at the same time is counted twice, not lost.
 
@@ -7,6 +8,7 @@ const now = () => Math.floor(Date.now() / 1000);
 const SCOPE = 'https://api.ebay.com/oauth/api_scope';
 const SETTLE = 900; // eBay's lists can lag behind a change we just made, so ignore increases for 15 minutes
 const MAX_ATTEMPTS = 8;
+const DETAILS_PER_RUN = 8; // each new or not yet filled-in listing needs its own eBay call; the rest wait for the next run
 
 const hosts = env => env.EBAY_ENV === 'sandbox'
   ? { api: 'https://api.sandbox.ebay.com', auth: 'https://auth.sandbox.ebay.com' }
@@ -81,6 +83,18 @@ async function itemStock(env, itemId) {
   return { active, qty: active ? Math.max(0, Number(val(x, 'Quantity')) - Number(val(x, 'QuantitySold') || 0)) : 0 };
 }
 
+// Photos, description and eBay category of one listing.
+async function itemDetails(env, itemId) {
+  const x = await trading(env, 'GetItem', `<ItemID>${xe(itemId)}</ItemID><DetailLevel>ReturnAll</DetailLevel>`);
+  const photos = blocks(blocks(x, 'PictureDetails')[0] || '', 'PictureURL').map(u => bigPhoto(xd(u.trim()))).filter(u => u.startsWith('https://') && u.length < 500);
+  return { photos: [...new Set(photos)].slice(0, 8), description: plainText(val(x, 'Description')), category: val(blocks(x, 'PrimaryCategory')[0] || '', 'CategoryName') };
+}
+export function plainText(html) {
+  return xd(html.replace(/<(script|style|head|title)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<!--[\s\S]*?-->/g, '').replace(/\s+/g, ' ').replace(/<(br|\/p|\/div|\/li|\/h\d|\/tr)\b[^>]*>/gi, '\n').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' '))
+    .replace(/[ \t\u00a0]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 4000);
+}
+const isCard = category => /collectible card|trading card|\bCCG\b/i.test(category);
+
 async function activeListings(env) {
   const out = []; let page = 1, pages = 1;
   do {
@@ -111,25 +125,32 @@ export function guessCategories(t) {
 /* ---------------- pull ---------------- */
 
 export async function pull(env) {
-  const { results: before } = await env.DB.prepare("SELECT id,title,ebay_item_id,ebay_qty,ebay_pushed_at,ebay_state FROM products WHERE ebay_item_id!=''").all();
+  const { results: before } = await env.DB.prepare("SELECT id,title,price_cents,images,ebay_item_id,ebay_qty,ebay_price_cents,ebay_details,ebay_pushed_at,ebay_state FROM products WHERE ebay_item_id!=''").all();
   const listings = await activeListings(env);
   const { results: busy } = await env.DB.prepare("SELECT DISTINCT product_id FROM jobs WHERE status!='done'").all();
   const waiting = new Set(busy.map(b => b.product_id)), known = new Map(before.map(p => [p.ebay_item_id, p])), seen = new Set(listings.map(l => l.id));
   const linked = before.filter(p => p.ebay_state === 'listed');
   if (!listings.length && linked.length) throw new Error('eBay returned no active listings, so nothing was changed. If everything really has sold, mark the cards sold here.');
   const s = await getSetting(env, 'ebay_settings', {});
-  const res = { added: 0, sold: 0, changed: 0 };
+  const res = { added: 0, sold: 0, changed: 0, prices: 0, held: 0, later: 0 };
+  let budget = DETAILS_PER_RUN;
 
   for (const l of listings) {
     const p = known.get(l.id);
     if (!p) {
       if (!(l.price > 0) || l.qty < 1) continue;
-      const cats = guessCategories(l.title), t = now();
-      const r = await env.DB.prepare("INSERT OR IGNORE INTO products (id,title,price_cents,qty,categories,ship_class,images,status,ebay_url,ebay_item_id,ebay_qty,ebay_state,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?1,?4,'listed',?10,?10)")
-        .bind(l.id, l.title.slice(0, 200), l.price, l.qty, JSON.stringify(cats), cats.includes('singles') ? 'letter' : 'parcel', JSON.stringify(l.pic ? [l.pic] : []), s.import_hidden ? 'hidden' : 'active', l.url.startsWith('https://') ? l.url : `https://www.ebay.com.au/itm/${l.id}`, t).run();
-      if (r.meta.changes) { res.added++; await log(env, `Added from eBay${s.import_hidden ? ' (hidden until you check it)' : ''}: ${l.title}`); }
+      if (budget < 1) { res.later++; continue; }
+      budget--;
+      let d;
+      try { d = await itemDetails(env, l.id); } catch (e) { console.error('ebay details', l.id, e.message); res.later++; continue; }
+      const card = isCard(d.category), hold = !card || !!s.import_hidden, cats = card ? guessCategories(l.title) : [], t = now();
+      const photos = d.photos.length ? d.photos : l.pic ? [l.pic] : [];
+      const r = await env.DB.prepare("INSERT OR IGNORE INTO products (id,title,price_cents,qty,categories,ship_class,images,status,ebay_url,ebay_item_id,ebay_qty,ebay_state,created_at,updated_at,description,ebay_price_cents,ebay_details,review) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?1,?4,'listed',?10,?10,?11,?3,1,?12)")
+        .bind(l.id, l.title.slice(0, 200), l.price, l.qty, JSON.stringify(cats), cats.includes('singles') ? 'letter' : 'parcel', JSON.stringify(photos), hold ? 'hidden' : 'active', l.url.startsWith('https://') ? l.url : `https://www.ebay.com.au/itm/${l.id}`, t, d.description, hold ? 1 : 0).run();
+      if (r.meta.changes) { res[hold ? 'held' : 'added']++; await log(env, `${hold ? 'New on eBay, waiting for your OK' : 'Added from eBay'}: ${l.title}`); }
       continue;
     }
+    if (p.ebay_state === 'listed' && l.price >= 50 && l.price !== p.ebay_price_cents && await followPrice(env, p, l.price)) res.prices++;
     if (p.ebay_state !== 'listed' || waiting.has(p.id) || l.qty === p.ebay_qty) continue;
     if (l.qty > p.ebay_qty && now() - p.ebay_pushed_at < SETTLE) continue;
     if (await applyDelta(env, p, l.qty, 'listed')) res[l.qty < p.ebay_qty ? 'sold' : 'changed']++;
@@ -138,8 +159,29 @@ export async function pull(env) {
     if (seen.has(p.ebay_item_id) || waiting.has(p.id)) continue;
     if (await applyDelta(env, p, 0, 'ended')) res.sold++;
   }
+  // Fill in photos and descriptions for cards that were linked before this was added. Anything he wrote himself is kept.
+  for (const p of linked) {
+    if (budget < 1) break;
+    if (p.ebay_details || !seen.has(p.ebay_item_id)) continue;
+    budget--;
+    let d;
+    try { d = await itemDetails(env, p.ebay_item_id); } catch (e) { console.error('ebay details', p.id, e.message); break; }
+    let now1 = []; try { now1 = JSON.parse(p.images); } catch {}
+    const swap = d.photos.length > 1 && (!now1.length || (now1.length === 1 && now1[0].startsWith('https://i.ebayimg.com/')));
+    await env.DB.prepare("UPDATE products SET images=CASE WHEN images=?2 THEN ?3 ELSE images END, description=CASE WHEN description='' THEN ?4 ELSE description END, ebay_details=1 WHERE id=?1").bind(p.id, p.images, swap ? JSON.stringify(d.photos) : p.images, d.description).run();
+  }
   await putSetting(env, 'ebay_last', { at: now(), ...res });
   return res;
+}
+
+// Copies an eBay price change, unless he has given the card its own price in the shop.
+async function followPrice(env, p, price) {
+  const r = await env.DB.prepare('UPDATE products SET price_cents=?2, ebay_price_cents=?2, updated_at=?4 WHERE id=?1 AND price_cents=?3 AND ebay_price_cents=?3').bind(p.id, price, p.ebay_price_cents, now()).run();
+  const aud = c => '$' + (c / 100).toFixed(2);
+  if (r.meta.changes) { await log(env, `Price changed on eBay, now ${aud(price)}: ${p.title}`); return true; }
+  await env.DB.prepare('UPDATE products SET ebay_price_cents=?2 WHERE id=?1').bind(p.id, price).run();
+  if (p.ebay_price_cents && p.price_cents !== price) await log(env, `eBay price is now ${aud(price)}, but the shop has its own price so it was left alone: ${p.title}`);
+  return false;
 }
 
 // Records eBay's new quantity and applies the difference to the shop. Does nothing if another run got there first.
@@ -245,7 +287,7 @@ export async function createListing(env, p, base) {
     await env.DB.prepare('UPDATE products SET ebay_state=?2 WHERE id=?1').bind(p.id, p.ebay_state).run();
     throw Object.assign(e, { user: true });
   }
-  await env.DB.prepare("UPDATE products SET ebay_state='listed',ebay_item_id=?2,ebay_qty=?3,ebay_url=?4,ebay_pushed_at=?5 WHERE id=?1").bind(p.id, itemId, p.qty, `https://www.ebay.com.au/itm/${itemId}`, now()).run();
+  await env.DB.prepare("UPDATE products SET ebay_state='listed',ebay_item_id=?2,ebay_qty=?3,ebay_url=?4,ebay_pushed_at=?5,ebay_price_cents=price_cents,ebay_details=1 WHERE id=?1").bind(p.id, itemId, p.qty, `https://www.ebay.com.au/itm/${itemId}`, now()).run();
   await log(env, `Listed on eBay: ${p.title}`);
   return itemId;
 }

@@ -77,6 +77,10 @@ async function route(req, env, url) {
       }
       if (m === 'POST' && !id) return saveProduct(env, null, await body(req));
       if (m === 'POST' && id && sub === 'ebay') return listOnEbay(env, url, id);
+      if (m === 'PUT' && id && sub === 'review') {
+        await env.DB.prepare('UPDATE products SET review=0,status=?2,updated_at=?3 WHERE id=?1 AND review=1').bind(id, (await body(req)).show === true ? 'active' : 'hidden', now()).run();
+        return json({ ok: true });
+      }
       if (m === 'PUT' && id && sub === 'facebook') {
         await env.DB.prepare('UPDATE products SET fb_listed=?2 WHERE id=?1').bind(id, (await body(req)).listed ? 1 : 0).run();
         return json({ ok: true });
@@ -532,7 +536,7 @@ async function saveProduct(env, id, b) {
     if (!cur) throw new HttpError(404, 'Card not found');
     const was = Number.isInteger(b.qty_was) ? b.qty_was : cur.qty;
     v[3] = Math.max(-cur.qty, qty - was);
-    const r = await env.DB.prepare('UPDATE products SET title=?1,description=?2,price_cents=?3,qty=MAX(0,qty+?4),categories=?5,condition=?6,ship_class=?7,images=?8,status=?9,ebay_url=?10,updated_at=?11 WHERE id=?12').bind(...v, id).run();
+    const r = await env.DB.prepare('UPDATE products SET title=?1,description=?2,price_cents=?3,qty=MAX(0,qty+?4),categories=?5,condition=?6,ship_class=?7,images=?8,status=?9,ebay_url=?10,updated_at=?11,review=CASE WHEN ?9=\'active\' THEN 0 ELSE review END WHERE id=?12').bind(...v, id).run();
     if (!r.meta.changes) throw new HttpError(404, 'Card not found');
     if (v[3]) { await ebay.queueDelta(env, id, v[3]); env.later(ebay.runJobs(env)); }
   } else {

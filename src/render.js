@@ -13,7 +13,7 @@ export const slug = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLo
 export const cardPath = p => `card/${p.id}/${slug(p.title)}/`;
 
 const game = p => p.categories.includes('pokemon') ? 'Pokémon' : p.categories.includes('onepiece') ? 'One Piece' : p.categories.includes('lorcana') ? 'Disney Lorcana' : '';
-const kind = p => p.categories.includes('graded') ? 'graded card' : p.categories.includes('sealed') ? 'sealed product' : p.categories.includes('accessories') ? 'card accessory' : 'single card';
+const kind = p => p.categories.includes('graded') ? 'graded card' : p.categories.includes('sealed') ? 'sealed product' : p.categories.includes('accessories') ? 'card accessory' : p.categories.length ? 'single card' : 'collectible';
 const image = (p, base) => { const u = p.images[0] || ''; return u.startsWith('/') ? base.replace(/\/$/, '') + u : u; };
 const about = p => p.description?.trim() || `${p.title}. ${[game(p), kind(p)].filter(Boolean).join(' ')}${p.condition ? `, condition: ${p.condition}` : ''}, sold by GemStocks TCG and posted Australia-wide with tracking.`;
 const inStock = p => p.status !== 'hidden' && p.qty > 0;
@@ -24,7 +24,7 @@ function productLd(p, { base, postage }) {
   return {
     '@type': 'Product', '@id': `${base}${cardPath(p)}#product`, name: p.title, description: about(p), sku: p.id,
     ...(image(p, base) ? { image: [image(p, base)] } : {}),
-    ...(game(p) ? { brand: { '@type': 'Brand', name: game(p) } } : {}), category: 'Collectible Trading Cards',
+    ...(game(p) ? { brand: { '@type': 'Brand', name: game(p) } } : {}), category: p.categories.length ? 'Collectible Trading Cards' : 'Collectibles',
     offers: {
       '@type': 'Offer', url: base + cardPath(p), price: (p.price_cents / 100).toFixed(2), priceCurrency: 'AUD',
       availability: 'https://schema.org/' + (inStock(p) ? 'InStock' : 'SoldOut'),
@@ -140,7 +140,7 @@ export function llmsTxt(products, opts) {
   const live = products.filter(inStock), { base, preview } = opts;
   const line = p => `- [${p.title}](${base}${cardPath(p)}): ${money(p.price_cents)} AUD${p.condition ? `, ${p.condition}` : ''}`;
   const group = (name, c) => { const g = live.filter(p => p.categories.includes(c)); return g.length ? `## ${name}\n\n${g.map(line).join('\n')}\n\n` : ''; };
-  return `# GemStocks TCG\n\n> Independent Australian trading card store selling Pokémon and One Piece singles, PSA graded slabs, sealed product and display cases. Prices are in Australian dollars. Posts Australia-wide with tracking.\n\n${preview ? 'This is a preview of the store. Checkout is simulated and orders are not real.\n\n' : ''}${faq(opts).map(([q, a]) => `**${q}** ${a}`).join('\n\n')}\n\n${group('Graded cards', 'graded')}${group('Single cards', 'singles')}${group('Sealed product', 'sealed')}${group('Accessories', 'accessories')}## Seller profiles\n\n- [eBay store](${EBAY}): 98.6% positive feedback\n- [Facebook Marketplace](${FACEBOOK}): 4.9 out of 5 from 33 ratings\n`;
+  return `# GemStocks TCG\n\n> Independent Australian trading card store selling Pokémon and One Piece singles, PSA graded slabs, sealed product and display cases. Prices are in Australian dollars. Posts Australia-wide with tracking.\n\n${preview ? 'This is a preview of the store. Checkout is simulated and orders are not real.\n\n' : ''}${faq(opts).map(([q, a]) => `**${q}** ${a}`).join('\n\n')}\n\n${group('Graded cards', 'graded')}${group('Single cards', 'singles')}${group('Sealed product', 'sealed')}${group('Accessories', 'accessories')}${live.some(p => !p.categories.length) ? `## Other collectibles\n\n${live.filter(p => !p.categories.length).map(line).join('\n')}\n\n` : ''}## Seller profiles\n\n- [eBay store](${EBAY}): 98.6% positive feedback\n- [Facebook Marketplace](${FACEBOOK}): 4.9 out of 5 from 33 ratings\n`;
 }
 
 export const sitemap = (products, { base }) => `<?xml version="1.0" encoding="UTF-8"?>
