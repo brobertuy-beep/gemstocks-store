@@ -5,7 +5,7 @@
 (function () {
   const on = /\.github\.io$/.test(location.hostname);
   const base = document.currentScript.src;
-  const KEY = 'gs_demo_v2';
+  const KEY = 'gs_demo_v3';
   const DEFAULT_POSTAGE = { letter: 500, parcel: 1200, express_extra: 500, signature_threshold: 30000, signature_fee: 500 };
   const CATEGORIES = ['pokemon', 'onepiece', 'lorcana', 'graded', 'singles', 'sealed', 'accessories'];
   const PAYMENTS = [{ id: 'card', label: 'Card', min: 0, max: 0 }, { id: 'afterpay', label: 'Afterpay', min: 100, max: 400000 }, { id: 'zip', label: 'Zip', min: 100, max: 5000000 }, { id: 'paypal', label: 'PayPal', min: 0, max: 0 }];

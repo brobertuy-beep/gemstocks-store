@@ -1,4 +1,4 @@
--- Starting stock: the 21 listings from the eBay store (prices copied from eBay).
+-- Starting stock: the 20 card listings from the eBay store (prices copied from eBay).
 INSERT OR IGNORE INTO products (id,title,price_cents,qty,categories,ship_class,images,status,ebay_url,created_at,updated_at) VALUES
 ('127769726947','PSA 10 Sabo OP13-120 Manga Alt Art "Carrying on His Will" One Piece (Japanese)',189900,1,'["graded","onepiece"]','parcel','["https://i.ebayimg.com/images/g/iAQAAeSw6sppw9eh/s-l500.webp"]','active','https://www.ebay.com.au/itm/127769726947',1794800000,1794800000),
 ('127769689986','PSA 10 Trafalgar Law OP10-119 Manga Alt Art Parallel One Piece (Japanese)',159900,1,'["graded","onepiece"]','parcel','["https://i.ebayimg.com/images/g/drcAAeSwRXppw9SU/s-l500.webp"]','active','https://www.ebay.com.au/itm/127769689986',1794799999,1794799999),
@@ -19,7 +19,6 @@ INSERT OR IGNORE INTO products (id,title,price_cents,qty,categories,ship_class,i
 ('127699019208','Ascended Heroes Elite Trainer Box',48988,1,'["sealed","pokemon"]','parcel','["https://i.ebayimg.com/images/g/wX8AAeSw3~Fpmxd8/s-l500.webp"]','active','https://www.ebay.com.au/itm/127699019208',1794799984,1794799984),
 ('128042964487','Scarlet & Violet Paldea Evolved Elite Trainer Box (English)',40999,1,'["sealed","pokemon"]','parcel','["https://i.ebayimg.com/images/g/p9cAAeSw5B5qjPNm/s-l500.webp"]','active','https://www.ebay.com.au/itm/128042964487',1794799983,1794799983),
 ('127840101577','Mega Evolution Ascended Heroes Booster Bundle',31000,1,'["sealed","pokemon"]','parcel','["https://i.ebayimg.com/images/g/G5QAAeSwHPhp9LF0/s-l500.webp"]','active','https://www.ebay.com.au/itm/127840101577',1794799982,1794799982),
-('128027163745','Disney Lorcana D23 Collection Box, 6 Promo Cards (English, 2026)',28900,1,'["sealed","lorcana"]','parcel','["https://i.ebayimg.com/images/g/1IkAAeSwhKZqf62e/s-l500.webp"]','active','https://www.ebay.com.au/itm/128027163745',1794799981,1794799981),
-('128167807634','ETB Acrylic Case, Clear Magnetic with UV Protection',2999,4,'["accessories"]','parcel','["https://i.ebayimg.com/images/g/fKsAAeSwXWVq5wcY/s-l500.webp"]','active','https://www.ebay.com.au/itm/128167807634',1794799980,1794799980);
+('128167807634','ETB Acrylic Case, Clear Magnetic with UV Protection',2999,10,'["accessories"]','parcel','["https://i.ebayimg.com/images/g/fKsAAeSwXWVq5wcY/s-l500.webp"]','active','https://www.ebay.com.au/itm/128167807634',1794799980,1794799980);
 -- These cards are already live on eBay, so link them for the sync.
 UPDATE products SET ebay_item_id=id, ebay_qty=qty, ebay_state='listed' WHERE ebay_item_id='' AND ebay_url='https://www.ebay.com.au/itm/'||id;

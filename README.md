@@ -9,7 +9,7 @@ Storefront, checkout (card, Afterpay, Zip and PayPal), eBay sync and an admin pa
 - `src/ebay.js`: the two-way eBay sync
 - `src/render.js`: what search engines and AI assistants read (card pages, structured data, sitemap, llms.txt, product feed)
 - `scripts/build-preview.mjs`: builds the GitHub Pages preview into `dist/`
-- `schema.sql`, `seed.sql`: database tables and the starting 21 cards
+- `schema.sql`, `seed.sql`: database tables and the starting 20 cards
 
 ## Run it locally
 

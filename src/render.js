@@ -39,11 +39,11 @@ const storeLd = ({ base, payments }) => ({
   '@type': 'OnlineStore', '@id': base + '#store', name: 'GemStocks TCG', alternateName: 'gemstocks.tcg', url: base,
   description: 'Independent Australian trading card seller: Pokémon and One Piece singles, PSA graded slabs, sealed product and display cases.',
   areaServed: { '@type': 'Country', name: 'Australia' }, currenciesAccepted: 'AUD', paymentAccepted: payments.join(', '),
-  knowsAbout: ['Pokémon TCG', 'One Piece Card Game', 'PSA graded cards', 'Sealed booster boxes', 'Disney Lorcana'], sameAs: [EBAY, FACEBOOK]
+  knowsAbout: ['Pokémon TCG', 'One Piece Card Game', 'PSA graded cards', 'Sealed booster boxes'], sameAs: [EBAY, FACEBOOK]
 });
 
 const faq = ({ payments, postage }) => [
-  ['What does GemStocks TCG sell?', 'Pokémon and One Piece single cards, PSA graded slabs, sealed products such as Elite Trainer Boxes and booster boxes, and acrylic display cases. There is also some Disney Lorcana.'],
+  ['What does GemStocks TCG sell?', 'Pokémon and One Piece single cards, PSA graded slabs, sealed products such as Elite Trainer Boxes and booster boxes, and acrylic display cases.'],
   ['Where does GemStocks TCG post to?', 'Anywhere in Australia, with tracking. Orders are packed and posted by the owner.'],
   ['How much is postage?', `Tracked letters for single cards are ${money(postage.letter)} and tracked parcels for slabs and sealed product are ${money(postage.parcel)}. Express is ${money(postage.express_extra)} extra, and orders of ${money(postage.signature_threshold)} or more add ${money(postage.signature_fee)} for signature on delivery.`],
   ...(payments.length ? [['How can I pay?', `You can pay with ${list(payments)}. Limits set by each provider may apply.`]] : []),

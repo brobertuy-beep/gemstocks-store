@@ -147,16 +147,13 @@ h1 em{font-style:normal;background:var(--holo);-webkit-background-clip:text;back
 @media (max-width:820px){.steps ol{grid-template-columns:1fr}}
 
 /* reviews */
-.rev-top{display:grid;grid-template-columns:1fr auto;gap:32px;align-items:end}
-.score{display:flex;gap:18px;align-items:center;padding:20px 24px;border-radius:var(--r);background:var(--ink);color:#fff}
-.score b{font-family:var(--disp);font-size:3.2rem;font-weight:800;line-height:1;letter-spacing:-.04em}
-.score .stars{font-size:1.1rem}
+.scores{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:28px 0 14px}
+.score{display:flex;gap:18px;align-items:center;padding:20px 24px;border-radius:var(--r);background:var(--ink);color:#fff;text-decoration:none}
+.score b{font-family:var(--disp);font-size:clamp(2.2rem,4.4vw,3.2rem);font-weight:800;line-height:1;letter-spacing:-.04em}
+.score strong{display:block}
 .score small{display:block;color:var(--muted-on-dark);font-weight:600;font-size:.82rem}
-.strengths{display:flex;flex-wrap:wrap;gap:8px;margin:30px 0}
-.strengths span{padding:9px 16px;border-radius:999px;background:var(--card);border:1px solid var(--line);font-weight:700;font-size:.9rem}
-.strengths i{font-style:normal;color:var(--gem-deep);margin-left:4px}
-.revs{display:grid;grid-template-columns:repeat(5,1fr);gap:14px}
-.rev{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:20px;display:flex;flex-direction:column;gap:10px}
+.revs{columns:4;column-gap:14px}
+.rev{break-inside:avoid;margin:0 0 14px;background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:20px;display:flex;flex-direction:column;gap:10px}
 .rev .who{display:flex;gap:12px;align-items:center}
 .av{width:40px;height:40px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;font-family:var(--disp);font-weight:800;flex:none}
 .rev b{display:block;line-height:1.2}
@@ -164,20 +161,12 @@ h1 em{font-style:normal;background:var(--holo);-webkit-background-clip:text;back
 .rev ul{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px}
 .rev li{font-size:.76rem;font-weight:700;padding:4px 10px;border-radius:999px;background:#e6f8f2;color:var(--gem-deep)}
 .rev-note{margin-top:22px;color:var(--muted);font-size:.88rem;font-weight:600}
-@media (max-width:1100px){.revs{grid-template-columns:repeat(3,1fr)}}
-@media (max-width:760px){.rev-top{grid-template-columns:1fr}.revs{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;margin-inline:calc(var(--gut)*-1);padding-inline:var(--gut);padding-bottom:10px;scrollbar-width:none}.revs::-webkit-scrollbar{display:none}.rev{flex:0 0 78%;max-width:300px;scroll-snap-align:center}}
+@media (max-width:1100px){.revs{columns:3}}
+@media (max-width:760px){.scores{grid-template-columns:1fr}.revs{display:flex;columns:auto;gap:12px;align-items:flex-start;overflow-x:auto;scroll-snap-type:x mandatory;margin-inline:calc(var(--gut)*-1);padding-inline:var(--gut);padding-bottom:10px;scrollbar-width:none}.revs::-webkit-scrollbar{display:none}.rev{flex:0 0 78%;max-width:300px;margin:0;scroll-snap-align:center}}
 
-.ebay{margin-top:clamp(40px,6vw,72px);padding-top:clamp(32px,5vw,56px);border-top:1px solid var(--line)}
-.ebay-head{display:flex;flex-wrap:wrap;gap:20px;justify-content:space-between;align-items:flex-end}
-.h3{font-size:clamp(1.5rem,3.4vw,2.2rem);font-weight:800}
-.quotes{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
-.quote{margin:0;background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:22px;display:flex;flex-direction:column;gap:14px}
-.quote blockquote{margin:0;font-weight:600;line-height:1.5}
-.quote figcaption{margin-top:auto;display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:.82rem;color:var(--muted);font-weight:700}
-.quote figcaption b{color:var(--text)}
-.pos{padding:3px 10px;border-radius:999px;background:#e6f8f2;color:var(--gem-deep);font-size:.74rem;font-weight:800}
-@media (max-width:980px){.quotes{grid-template-columns:repeat(2,1fr)}}
-@media (max-width:640px){.quotes{grid-template-columns:1fr}}
+.rev blockquote{margin:0;font-weight:600;line-height:1.5}
+.rev .src{margin-top:auto;font-size:.78rem;color:var(--muted);font-weight:700}
+.pos{align-self:flex-start;padding:3px 10px;border-radius:999px;background:#e6f8f2;color:var(--gem-deep);font-size:.74rem;font-weight:800}
 
 /* about */
 .about{background:var(--ink);color:#fff}
@@ -338,34 +327,14 @@ body.open .drawer{transform:none}
 
 <section id="reviews">
   <div class="wrap">
-    <div class="rev-top">
-      <div>
-        <p class="eyebrow">Buyer reviews</p>
-        <h2 class="h2">Rated 4.9 by real buyers</h2>
-        <p class="lede">Seller ratings from Facebook Marketplace, where GemStocks holds the “Highly rated” badge, and verified-purchase feedback from eBay.</p>
-      </div>
-      <div class="score"><b>4.9</b><div><span class="stars" aria-label="5 stars">★★★★★</span><small>32 ratings · Facebook Marketplace</small></div></div>
-    </div>
-    <div class="strengths" aria-label="What buyers praise">
-      <span>Communication <i>20</i></span><span>Pricing <i>15</i></span><span>Punctuality <i>14</i></span><span>Item description <i>13</i></span>
+    <p class="eyebrow">Buyer reviews</p>
+    <h2 class="h2">Rated by buyers on Facebook and eBay</h2>
+    <div class="scores">
+      <a class="score" href="https://www.facebook.com/marketplace/profile/100016306538585/" target="_blank" rel="noopener"><b>4.9</b><div><span class="stars" aria-label="4.9 out of 5 stars">★★★★★</span><strong>Facebook Marketplace</strong><small>32 ratings, “Highly rated” seller</small></div></a>
+      <a class="score" href="https://www.ebay.com.au/str/gemstockstcg?_tab=feedback" target="_blank" rel="noopener"><b>98.6%</b><div><strong>Positive on eBay</strong><small>72 ratings, with 5.0 out of 5 for description, postage and communication</small></div></a>
     </div>
     <div class="revs" id="revs"></div>
-    <p class="rev-note">Star ratings and highlights as left by buyers on Facebook Marketplace. <a href="https://www.facebook.com/marketplace/profile/100016306538585/" target="_blank" rel="noopener">See them all on Facebook →</a></p>
-
-    <div class="ebay">
-      <div class="ebay-head">
-        <div>
-          <h3 class="h3">What eBay buyers say</h3>
-          <p class="lede">98.6% positive feedback on the gemstocks.tcg eBay store, from 72 ratings.</p>
-        </div>
-        <a class="btn btn-line" href="https://www.ebay.com.au/str/gemstockstcg?_tab=feedback" target="_blank" rel="noopener">Read all eBay feedback</a>
-      </div>
-      <div class="strengths" aria-label="eBay detailed seller ratings out of 5">
-        <span>Accurate description <i>4.9</i></span><span>Postage costs <i>5.0</i></span><span>Postage speed <i>4.9</i></span><span>Communication <i>4.9</i></span>
-      </div>
-      <div class="quotes" id="quotes"></div>
-      <p class="rev-note">Excerpts from verified-purchase feedback left on eBay. Detailed ratings are eBay’s averages out of 5 for the last 12 months.</p>
-    </div>
+    <p class="rev-note">Facebook reviews show the star rating and highlights the buyer chose. eBay reviews are excerpts from verified purchases, and eBay scores cover the last 12 months.</p>
   </div>
 </section>
 
@@ -374,7 +343,7 @@ body.open .drawer{transform:none}
     <div>
       <p class="eyebrow">About GemStocks</p>
       <h2 class="h2">Run by a collector, not a warehouse.</h2>
-      <p>GemStocks TCG is an independent Australian card seller. The range covers Pokémon and One Piece singles, PSA-graded slabs, sealed boxes and display cases, with a little Lorcana in the mix.</p>
+      <p>GemStocks TCG is an independent Australian card seller. The range covers Pokémon and One Piece singles, PSA-graded slabs, sealed boxes and display cases.</p>
       <p>Every listing is photographed in hand, described honestly, and packed and posted by the owner. It is the same approach that has earned five-star ratings on Facebook Marketplace and eBay, now with a simpler way to buy direct.</p>
       <div class="cta">
         <a class="btn btn-gem" href="#shop">Browse the cards</a>
@@ -468,7 +437,8 @@ const EBAY_FEEDBACK = [
   ['m***c', 'Both cards arrived in great condition as advertised. Speedy postage, both cards wrapped and protected well inside.'],
   ['d***d', 'Very quick postage, buyer packaged the card well in a toploader and inside a safe package.'],
   ['0***3', 'fast postage, as described and quick responses from seller.'],
-  ['g***g', 'After issues with the first package sent and a mix up of items the seller was very quick to explain what had happened and immediately gave me the option of a refund or to resend the correct item.']
+  ['g***g', 'After issues with the first package sent and a mix up of items the seller was very quick to explain what had happened and immediately gave me the option of a refund or to resend the correct item.'],
+  ['r***a', 'Perfectly packed shipped quickly good communication item is exactly what I ordered will be shopping with this legend again']
 ];
 
 const $ = s => document.querySelector(s);
@@ -606,8 +576,11 @@ window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); }
 /* static renders */
 $('#chips').innerHTML = CATS.map(([k, n]) => `<button class="chip" data-cat="${k}" aria-pressed="${k === cat}">${n}</button>`).join('');
 $('#chips').onclick = e => { const b = e.target.closest('[data-cat]'); if (!b) return; cat = b.dataset.cat; document.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', c === b)); renderGrid(); };
-$('#revs').innerHTML = REVIEWS.map(([n, d, tags]) => `<article class="rev"><div class="who"><span class="av" aria-hidden="true">${esc(n[0])}</span><div><b>${esc(n)}</b><time>${d}</time></div></div><span class="stars" aria-label="5 out of 5 stars">★★★★★</span><ul>${tags.map(t => `<li>${t}</li>`).join('')}</ul></article>`).join('');
-$('#quotes').innerHTML = EBAY_FEEDBACK.map(([who, text]) => `<figure class="quote"><blockquote>“${esc(text)}”</blockquote><figcaption><b>${esc(who)}</b><span class="pos">Positive</span>Verified purchase · eBay</figcaption></figure>`).join('');
+/* One wall of reviews: eBay comments and Facebook ratings take turns, each labelled with where it came from. */
+const revCard = (name, when, body, src) => `<article class="rev"><div class="who"><span class="av" aria-hidden="true">${esc(name[0].toUpperCase())}</span><div><b>${esc(name)}</b>${when ? `<time>${when}</time>` : ''}</div></div>${body}<span class="src">${src}</span></article>`;
+const fbCards = REVIEWS.map(([n, d, tags]) => revCard(n, d, `<span class="stars" aria-label="5 out of 5 stars">★★★★★</span><ul>${tags.map(t => `<li>${t}</li>`).join('')}</ul>`, 'Facebook Marketplace'));
+const ebCards = EBAY_FEEDBACK.map(([n, text]) => revCard(n, '', `<span class="pos">Positive</span><blockquote>“${esc(text)}”</blockquote>`, 'eBay · verified purchase'));
+$('#revs').innerHTML = fbCards.map((c, i) => (ebCards[i] || '') + c).join('');
 $('#yr').textContent = new Date().getFullYear();
 if (DEMO) { document.querySelector('.bar').innerHTML = 'Preview store · checkout is a test page, no payment is taken · <a href="admin/">Open the admin preview</a>'; $('#demoNote').hidden = false; }
 renderGrid();
