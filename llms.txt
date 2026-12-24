@@ -4,7 +4,7 @@
 
 This is a preview of the store. Checkout is simulated and orders are not real.
 
-**What does GemStocks TCG sell?** Pokémon and One Piece single cards, PSA graded slabs, sealed products such as Elite Trainer Boxes and booster boxes, and acrylic display cases. There is also some Disney Lorcana.
+**What does GemStocks TCG sell?** Pokémon and One Piece single cards, PSA graded slabs, sealed products such as Elite Trainer Boxes and booster boxes, and acrylic display cases.
 
 **Where does GemStocks TCG post to?** Anywhere in Australia, with tracking. Orders are packed and posted by the owner.
 
@@ -43,7 +43,6 @@ This is a preview of the store. Checkout is simulated and orders are not real.
 - [Ascended Heroes Elite Trainer Box](https://brobertuy-beep.github.io/gemstocks-store/card/127699019208/ascended-heroes-elite-trainer-box/): $489.88 AUD
 - [Scarlet & Violet Paldea Evolved Elite Trainer Box (English)](https://brobertuy-beep.github.io/gemstocks-store/card/128042964487/scarlet-violet-paldea-evolved-elite-trainer-box-english/): $409.99 AUD
 - [Mega Evolution Ascended Heroes Booster Bundle](https://brobertuy-beep.github.io/gemstocks-store/card/127840101577/mega-evolution-ascended-heroes-booster-bundle/): $310.00 AUD
-- [Disney Lorcana D23 Collection Box, 6 Promo Cards (English, 2026)](https://brobertuy-beep.github.io/gemstocks-store/card/128027163745/disney-lorcana-d23-collection-box-6-promo-cards-english-2026/): $289.00 AUD
 
 ## Accessories
 
